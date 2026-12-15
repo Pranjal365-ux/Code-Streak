@@ -171,10 +171,10 @@ function renderDashboard() {
 
 function renderQuestions() {
   const qs = questionsData().slice().sort((a,b) => b.day.localeCompare(a.day));
-  const rows = qs.filter((q) => questionFilter === 'all' || (questionFilter === 'solved' ? q.solved : !q.solved)).map((q) => `<article class="question-row"><div class="question-day">${niceDate(q.day, { weekday:'short', day:'numeric', month:'short' })}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span> · ${q.points ?? PTS[q.difficulty] ?? 0} points</p></div><div class="question-status ${q.solved?'status-ok':'status-pending'}">${q.solved?'✓ Verified':'○ Not yet verified'}</div></article>`).join('');
-  return `${renderHeader('Daily questions', 'A steady mix of Easy, Medium, and Hard. Progress is verified against LeetCode.')}
+  const rows = qs.filter((q) => questionFilter === 'all' || (questionFilter === 'solved' ? q.solved : !q.solved)).map((q) => `<article class="question-row"><div class="question-day">${niceDate(q.day, { weekday:'short', day:'numeric', month:'short' })}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span> · ${q.points ?? PTS[q.difficulty] ?? 0} points</p></div><div class="question-status ${q.solved?'status-ok':'status-pending'}">${q.solved?'✓ Complete':'○ Not complete'}</div></article>`).join('');
+  return `${renderHeader('Daily questions', 'A steady mix of Easy, Medium, and Hard. Completions are matched against LeetCode.')}
     <section class="panel"><div class="panel-head"><div><h2>Challenge history</h2><small class="muted">Showing scheduled days in India Standard Time</small></div><div class="tabs"><button class="tab ${questionFilter==='all'?'active':''}" data-question-filter="all">All</button><button class="tab ${questionFilter==='solved'?'active':''}" data-question-filter="solved">Verified</button><button class="tab ${questionFilter==='open'?'active':''}" data-question-filter="open">To do</button></div></div><div class="question-list">${rows || '<div class="empty-state"><strong>No questions in this view</strong>Questions will appear here when TDA schedules them.</div>'}</div></section>
-    <div class="legend"><span><i></i> LeetCode-verified</span><span>Updates on request or during scheduled sync</span></div>`;
+    <div class="legend"><span><i></i> Complete on LeetCode</span><span>Updates on request or during scheduled sync</span></div>`;
 }
 
 function calendarMarkup() {
