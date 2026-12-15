@@ -145,7 +145,7 @@ function enterApp() {
   else if (!currentMember?.username) currentView = 'profile';
   document.querySelectorAll('[data-view]').forEach((button) => {
     const view = button.dataset.view;
-    button.classList.toggle('hidden', isAdmin ? !['admin','profile'].includes(view) : view === 'admin');
+    button.classList.toggle('hidden', isAdmin ? !['dashboard','leaderboard','admin','profile'].includes(view) : view === 'admin');
   });
   document.querySelector('.mobile-nav')?.classList.toggle('admin-mode', isAdmin);
   showView(currentView);
@@ -156,9 +156,9 @@ function navMarkup(active) {
 }
 function showView(name) {
   const isAdmin = currentMember?.role === 'admin';
-  if (isAdmin && !['admin','profile'].includes(name)) {
+  if (isAdmin && !['dashboard','leaderboard','admin','profile'].includes(name)) {
     name = 'admin';
-    showToast('Admin accounts use Admin Tools and Profile.');
+    showToast('This section is not available to admin accounts.');
   }
   if (currentMember && !isAdmin && !currentMember.username && name !== 'profile') {
     name = 'profile';
