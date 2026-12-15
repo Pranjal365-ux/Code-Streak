@@ -20,6 +20,7 @@ let portalData = null;
 let boardPeriod = 'week';
 let questionFilter = 'all';
 let toastTimer = null;
+let solutionVersions = [];
 
 function istDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
@@ -51,6 +52,17 @@ function initials(name = 'Member') { return name.trim().split(/\s+/).slice(0, 2)
 function niceDate(iso, options = { weekday: 'short', day: 'numeric', month: 'short' }) { const [y, m, d] = iso.split('-').map(Number); return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: IST }).format(new Date(Date.UTC(y, m - 1, d, 12))); }
 function difficultyClass(value = '') { return String(value).toLowerCase(); }
 function showToast(message) { const node = $('toast'); node.textContent = message; node.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.add('hidden'), 3600); }
+function showSelectedSolution() {
+  const select = $('solution-view-language');
+  const solution = solutionVersions[Number(select?.value)];
+  if (!solution) return;
+  $('solution-language-label').textContent = solution.language || 'Solution';
+  $('solution-explanation').textContent = solution.explanation || '';
+  $('solution-code').textContent = solution.code || '';
+  const link = $('solution-link');
+  if (solution.solution_url) { link.href = solution.solution_url; link.classList.remove('hidden'); }
+  else { link.removeAttribute('href'); link.classList.add('hidden'); }
+}
 function setMessage(id, message = '', kind = 'error') { const node = $(id); if (!node) return; node.textContent = message; node.style.color = kind === 'success' ? 'var(--green)' : 'var(--red)'; }
 async function readableFunctionError(error) {
   const fallback = error?.message || 'The Edge Function request failed.';
@@ -290,7 +302,7 @@ function renderAdmin() {
         <article class="panel"><div class="panel-head"><h2>Weekly contests</h2></div><p class="muted">Paste a LeetCode contest link and fetch its official title and start date. The link opens for members; their solved count syncs from LeetCode contest history after results are available.</p><div class="field"><label for="contest-url">LeetCode contest link</label><input id="contest-url" type="url" placeholder="https://leetcode.com/contest/weekly-contest-483/" required></div><button class="btn ghost small" data-action="resolve-contest">Fetch title and date</button><p id="contest-fetch-status" class="muted" role="status" aria-live="polite"></p><div class="field"><label for="contest-title">Contest title from LeetCode</label><input id="contest-title" type="text" placeholder="Paste a contest link first" maxlength="120" readonly></div><div class="field"><label for="contest-start">Start time (IST)</label><input id="contest-start" type="text" placeholder="Fetched from LeetCode" readonly><input id="contest-start-iso" type="hidden"></div><button id="save-contest" class="btn small" data-action="save-contest" disabled>Add contest</button><a class="btn ghost small" style="margin-left:8px" href="https://leetcode.com/contest/" target="_blank" rel="noopener">Find contest ↗</a></article>
         <article class="panel"><div class="panel-head"><h2>Scheduled contests</h2><span class="pill">${scheduledContests.length} total</span></div><div class="question-list">${scheduledContests.map(c=>`<div class="question-row"><div class="question-day">${escapeHtml(c.day)}</div><div><div class="question-title">${escapeHtml(c.title)}</div><p>${escapeHtml(c.type||'LeetCode contest')}</p></div><button class="btn ghost small danger-action" data-action="delete-contest" data-title="${escapeHtml(c.title)}">Delete</button></div>`).join('')||'<div class="empty-state">No scheduled contests.</div>'}</div></article>
       </div>
-      <article class="panel"><div class="panel-head"><h2>Add optimal solution</h2><span class="pill">Admin only</span></div><p class="muted">Save a solution for a scheduled question. Members can view it after their LeetCode-verified solve or after that date ends at midnight IST.</p><div class="field"><label for="solution-day">Question date</label><select id="solution-day" class="search" style="max-width:none"><option value="">Choose a scheduled question</option>${scheduled.map(q=>`<option value="${escapeHtml(q.day)}">${escapeHtml(q.day)} · ${escapeHtml(q.title)}</option>`).join('')}</select></div><div class="field"><label for="solution-language">Solution language</label><select id="solution-language" class="search" style="max-width:none"><option>Python 3</option><option>C++</option><option>Java</option><option>JavaScript</option><option>TypeScript</option><option>C</option><option>C#</option><option>Go</option><option>Rust</option><option>Kotlin</option><option>Swift</option><option>Ruby</option><option>PHP</option><option>Other</option></select></div><div class="field"><label for="solution-code">Optimal solution code</label><textarea id="solution-code" class="search" style="max-width:none;min-height:190px;resize:vertical" maxlength="30000" placeholder="Paste the solution code"></textarea></div><div class="field"><label for="solution-explanation">Explanation (optional)</label><textarea id="solution-explanation" class="search" style="max-width:none;min-height:90px;resize:vertical" maxlength="10000" placeholder="Briefly explain the approach and complexity"></textarea></div><div class="field"><label for="solution-url">LeetCode editorial link (optional)</label><input id="solution-url" type="url" placeholder="https://leetcode.com/.../"></div><button class="btn small" data-action="save-question-solution">Save solution</button></article>
+      <article class="panel"><div class="panel-head"><h2>Add optimal solution</h2><span class="pill">Admin only</span></div><p class="muted">Save one solution for this question and language. Repeat with another language to add another option. Members can view saved solutions after their LeetCode-verified solve or after that date ends at midnight IST.</p><div class="field"><label for="solution-day">Question date</label><select id="solution-day" class="search" style="max-width:none"><option value="">Choose a scheduled question</option>${scheduled.map(q=>`<option value="${escapeHtml(q.day)}">${escapeHtml(q.day)} · ${escapeHtml(q.title)}</option>`).join('')}</select></div><div class="field"><label for="solution-language">Solution language</label><select id="solution-language" class="search" style="max-width:none"><option>Python 3</option><option>C++</option><option>Java</option><option>JavaScript</option><option>TypeScript</option><option>C</option><option>C#</option><option>Go</option><option>Rust</option><option>Kotlin</option><option>Swift</option><option>Ruby</option><option>PHP</option><option>Other</option></select></div><div class="field"><label for="solution-code">Optimal solution code</label><textarea id="solution-code" class="search" style="max-width:none;min-height:190px;resize:vertical" maxlength="30000" placeholder="Paste the solution code"></textarea></div><div class="field"><label for="solution-explanation">Explanation (optional)</label><textarea id="solution-explanation" class="search" style="max-width:none;min-height:90px;resize:vertical" maxlength="10000" placeholder="Briefly explain the approach and complexity"></textarea></div><div class="field"><label for="solution-url">LeetCode editorial link (optional)</label><input id="solution-url" type="url" placeholder="https://leetcode.com/.../"></div><button class="btn small" data-action="save-question-solution">Save solution</button></article>
     </section>`;
 }
 
@@ -309,22 +321,22 @@ function bindViewActions() {
   document.querySelectorAll('[data-view]').forEach((b)=>b.onclick=()=>showView(b.dataset.view));
   document.querySelectorAll('[data-view-link]').forEach((b)=>b.onclick=()=>showView(b.dataset.viewLink));
   document.querySelectorAll('[data-action="close-solution"]').forEach((b)=>b.onclick=()=>$('solution-dialog')?.close());
+  const solutionLanguage=$('solution-view-language');
+  if(solutionLanguage)solutionLanguage.onchange=showSelectedSolution;
   document.querySelectorAll('[data-action="view-solution"]').forEach((b)=>b.onclick=async()=>{
     if(!db)return showToast('The Supabase connection is unavailable.');
     b.disabled=true;b.textContent='Loading solution…';
     try {
       const {data,error}=await db.rpc('get_my_question_solution',{p_day:b.dataset.day});
       if(error)throw error;
-      const solution=Array.isArray(data)?data[0]:data;
-      if(!solution)return showToast('The admin has not added a solution for this question yet.');
+      solutionVersions=Array.isArray(data)?data:(data?[data]:[]);
+      if(!solutionVersions.length)return showToast('The admin has not added a solution for this question yet.');
+      const languageSelect=$('solution-view-language');
+      languageSelect.replaceChildren(...solutionVersions.map((solution,index)=>{const option=document.createElement('option');option.value=String(index);option.textContent=solution.language;return option;}));
       const question=questionsData().find(q=>q.day===b.dataset.day);
       $('solution-heading').textContent=`Optimal solution${question?.title?` · ${question.title}`:''}`;
-      $('solution-language').textContent=solution.language||'Solution';
-      $('solution-explanation').textContent=solution.explanation||'';
-      $('solution-code').textContent=solution.code||'';
-      const link=$('solution-link');
-      if(solution.solution_url){link.href=solution.solution_url;link.classList.remove('hidden');}
-      else {link.removeAttribute('href');link.classList.add('hidden');}
+      languageSelect.value='0';
+      showSelectedSolution();
       $('solution-dialog').showModal();
     } catch(e) {
       const message=e.message||'Could not load the solution.';

@@ -1,13 +1,38 @@
 -- Store optimal solutions outside the public question payload. Members can only
 -- retrieve one through the gated RPC after their verified solve or the IST cutoff.
 create table if not exists public.question_solutions (
-  day date primary key references public.questions(day) on delete cascade,
+  day date not null references public.questions(day) on delete cascade,
   language text not null,
   code text not null,
   explanation text not null default '',
   solution_url text,
-  updated_at timestamptz not null default now()
+  updated_at timestamptz not null default now(),
+  primary key (day, language)
 );
+
+-- Upgrade a database where the earlier version allowed only one solution per day.
+do $$
+declare
+  v_pk_name text;
+  v_pk_definition text;
+begin
+  select c.conname, pg_get_constraintdef(c.oid)
+    into v_pk_name, v_pk_definition
+  from pg_constraint as c
+  where c.conrelid = 'public.question_solutions'::regclass
+    and c.contype = 'p';
+
+  if v_pk_name is not null and v_pk_definition <> 'PRIMARY KEY (day, language)' then
+    execute format('alter table public.question_solutions drop constraint %I', v_pk_name);
+    v_pk_name := null;
+  end if;
+
+  if v_pk_name is null then
+    alter table public.question_solutions
+      add constraint question_solutions_pkey primary key (day, language);
+  end if;
+end;
+$$;
 
 alter table public.question_solutions enable row level security;
 revoke all on public.question_solutions from anon, authenticated;
@@ -73,8 +98,7 @@ begin
 
   insert into public.question_solutions(day, language, code, explanation, solution_url, updated_at)
   values (p_day, trim(p_language), p_code, coalesce(p_explanation, ''), nullif(trim(p_solution_url), ''), now())
-  on conflict (day) do update set
-    language = excluded.language,
+  on conflict (day, language) do update set
     code = excluded.code,
     explanation = excluded.explanation,
     solution_url = excluded.solution_url,
