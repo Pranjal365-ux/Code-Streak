@@ -296,7 +296,11 @@ function bindViewActions() {
     if(!db)return showToast('The Supabase connection is unavailable.');
     b.disabled=true;b.textContent='Checking profile…';
     try {
-      const {data:verified,error:verifyError}=await db.functions.invoke('sync',{body:{action:'verify_username',username}});
+      const {data:sessionData,error:sessionError}=await db.auth.getSession();
+      if(sessionError)throw sessionError;
+      const accessToken=sessionData.session?.access_token;
+      if(!accessToken)throw new Error('Your sign-in session expired. Sign out and sign in again, then retry.');
+      const {data:verified,error:verifyError}=await db.functions.invoke('sync',{body:{action:'verify_username',username},headers:{Authorization:`Bearer ${accessToken}`}});
       if(verifyError)throw new Error(await readableFunctionError(verifyError));
       if(verified?.error)throw new Error(verified.error);
       if(!verified?.username)throw new Error('The deployed sync function is outdated. Update it in Supabase before linking profiles.');
