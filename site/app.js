@@ -205,11 +205,15 @@ function solutionActionMarkup(q) {
   const unlocked = Boolean(q.solved) || q.day < istDate();
   return unlocked
     ? `<button class="btn ghost small" data-action="view-solution" data-day="${escapeHtml(q.day)}">View optimal solution</button>`
-    : `<span class="solution-lock-note">Unlocks after a verified solve or after ${escapeHtml(niceDate(addDays(q.day, 1), { day: 'numeric', month: 'short' }))} at 12:00 AM IST</span>`;
+    : `<span class="solution-lock-note">Solution unlocks after your verified solve or after ${escapeHtml(niceDate(addDays(q.day, 1), { day: 'numeric', month: 'short' }))} at 12:00 AM IST</span>`;
 }
 function todayQuestion() { return portalData?.today || null; }
 function boardData() { return portalData?.leaderboards?.[boardPeriod] || portalData?.leaderboard || []; }
-function leaderboardPoints(row) { return (Number(row.points) || 0) + (Number(row.contest) || 0) * 15; }
+function leaderboardContestProblems(row) {
+  const reported = Number(row.contest ?? row.contestSolved ?? row.contest_solved ?? row.contest_problems) || 0;
+  return row.isMe ? Math.max(reported, Number(memberData().contestSolved) || 0) : reported;
+}
+function leaderboardPoints(row) { return (Number(row.points) || 0) + leaderboardContestProblems(row) * 15; }
 function contestData() { return portalData?.contests || []; }
 
 function renderHeader(title, sub, action = '') {
@@ -271,7 +275,7 @@ function renderLeaderboard() {
   const rows=boardData().slice().sort((a,b)=>leaderboardPoints(b)-leaderboardPoints(a)||b.streak-a.streak||a.name.localeCompare(b.name));
   const filtered=rows.filter((r)=>!$('leader-search')||r.name.toLowerCase().includes($('leader-search').value.toLowerCase()));
   return `${renderHeader('Leaderboard', 'Friendly competition, verified daily progress, and weekly contest points.')}
-    <section class="panel"><div class="panel-head"><div><h2>ManComm challenge</h2><small class="muted">Names and scores are visible to signed-in members.</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}${i===0?' ✦':''}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right">${r.streak}</td><td class="right">${r.solved}</td><td class="right">${r.contest}</td><td class="right"><strong>${leaderboardPoints(r)}</strong></td></tr>`).join('')}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Total = daily + contest points · ranks update after verified syncs</span></div></section>`;
+    <section class="panel"><div class="panel-head"><div><h2>ManComm challenge</h2><small class="muted">Names and scores are visible to signed-in members.</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}${i===0?' ✦':''}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right">${r.streak}</td><td class="right">${r.solved}</td><td class="right">${leaderboardContestProblems(r)}</td><td class="right"><strong>${leaderboardPoints(r)}</strong></td></tr>`).join('')}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Total = daily + contest points · ranks update after verified syncs</span></div></section>`;
 }
 
 function renderContests() {
@@ -341,7 +345,7 @@ function bindViewActions() {
       $('solution-dialog').showModal();
     } catch(e) {
       const message=e.message||'Could not load the solution.';
-      showToast(message.includes('solution_locked')?'This solution unlocks after your verified solve or after the question date ends at midnight IST.':message);
+      showToast(message.includes('solution_locked')?'Solution unlocks after your verified solve or after the question date ends at midnight IST.':message);
     } finally {b.disabled=false;b.textContent='View optimal solution';}
   });
   document.querySelectorAll('[data-board-period]').forEach((b)=>b.onclick=()=>{boardPeriod=b.dataset.boardPeriod;showView('leaderboard');});
