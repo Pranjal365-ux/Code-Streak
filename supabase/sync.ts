@@ -1,14 +1,6 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
-const SUPABASE_URL = Deno.env.get("SUPABASE_URL")!;
-const SERVICE_ROLE_KEY = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
-const ANON_KEY = Deno.env.get("SUPABASE_ANON_KEY")!;
-const db = createClient(SUPABASE_URL, SERVICE_ROLE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false },
-});
-// Validate end-user JWTs using a public client; keep service-role access for
-// server-side database work only.
-const authDb = createClient(SUPABASE_URL, ANON_KEY, {
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, {
   auth: { persistSession: false, autoRefreshToken: false },
 });
 const CORS_HEADERS = {
@@ -34,7 +26,7 @@ Deno.serve(async (req) => {
   if (!cronRequest) {
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
     if (!token) return json({ error: "authentication_required" }, 401);
-    const { data: authData, error: authError } = await authDb.auth.getUser(token);
+    const { data: authData, error: authError } = await db.auth.getUser(token);
     if (authError || !authData.user) {
       console.warn("sync rejected user session", {
         message: authError?.message || "Auth returned no user",

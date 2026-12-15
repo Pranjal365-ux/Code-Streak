@@ -59,6 +59,20 @@ async function readableFunctionError(error) {
   }
   return fallback;
 }
+async function currentAccessToken() {
+  const { data, error } = await db.auth.getSession();
+  if (error) throw error;
+  let session = data.session;
+  if (!session) throw new Error('Your sign-in session expired. Sign out and sign in again, then retry.');
+  if (!session.expires_at || session.expires_at * 1000 <= Date.now() + 60_000) {
+    const { data: refreshed, error: refreshError } = await db.auth.refreshSession();
+    if (refreshError || !refreshed.session) {
+      throw new Error('Your sign-in session expired. Sign out and sign in again, then retry.');
+    }
+    session = refreshed.session;
+  }
+  return session.access_token;
+}
 
 function setScreen(screen) {
   $('auth-screen').classList.toggle('hidden', screen !== 'auth');
@@ -296,10 +310,7 @@ function bindViewActions() {
     if(!db)return showToast('The Supabase connection is unavailable.');
     b.disabled=true;b.textContent='Checking profile…';
     try {
-      const {data:sessionData,error:sessionError}=await db.auth.getSession();
-      if(sessionError)throw sessionError;
-      const accessToken=sessionData.session?.access_token;
-      if(!accessToken)throw new Error('Your sign-in session expired. Sign out and sign in again, then retry.');
+      const accessToken=await currentAccessToken();
       const {data:verified,error:verifyError}=await db.functions.invoke('sync',{body:{action:'verify_username',username},headers:{Authorization:`Bearer ${accessToken}`}});
       if(verifyError)throw new Error(await readableFunctionError(verifyError));
       if(verified?.error)throw new Error(verified.error);
