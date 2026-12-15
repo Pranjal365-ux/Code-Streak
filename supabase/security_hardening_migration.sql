@@ -30,62 +30,61 @@ alter table public.contests enable row level security;
 alter table public.contest_events enable row level security;
 alter table public.admins enable row level security;
 
--- Remove the legacy public-read policies installed by schema.sql, then define scoped rules.
-drop policy if exists r on public.members;
-drop policy if exists r on public.questions;
-drop policy if exists r on public.solves;
-drop policy if exists r on public.contests;
-drop policy if exists r on public.contest_events;
+-- Replace every old policy on these tables so no permissive legacy policy can widen access.
+do $$
+declare
+  p record;
+begin
+  for p in
+    select schemaname, tablename, policyname
+    from pg_policies
+    where schemaname = 'public'
+      and tablename = any (array['members','questions','solves','contests','contest_events'])
+  loop
+    execute format('drop policy %I on %I.%I', p.policyname, p.schemaname, p.tablename);
+  end loop;
+end;
+$$;
 
-drop policy if exists members_select_self_or_admin on public.members;
 create policy members_select_self_or_admin on public.members
   for select to authenticated
   using (auth_user_id = (select auth.uid()) or (select public.is_portal_admin()));
-drop policy if exists members_admin_write on public.members;
 create policy members_admin_write on public.members
   for all to authenticated
   using ((select public.is_portal_admin()))
   with check ((select public.is_portal_admin()));
 
-drop policy if exists questions_select_authenticated on public.questions;
 create policy questions_select_authenticated on public.questions
   for select to authenticated using (true);
-drop policy if exists questions_admin_write on public.questions;
 create policy questions_admin_write on public.questions
   for all to authenticated
   using ((select public.is_portal_admin()))
   with check ((select public.is_portal_admin()));
 
-drop policy if exists solves_select_self_or_admin on public.solves;
 create policy solves_select_self_or_admin on public.solves
   for select to authenticated
   using (
     member_id in (select m.id from public.members as m where m.auth_user_id = (select auth.uid()))
     or (select public.is_portal_admin())
   );
-drop policy if exists solves_admin_write on public.solves;
 create policy solves_admin_write on public.solves
   for all to authenticated
   using ((select public.is_portal_admin()))
   with check ((select public.is_portal_admin()));
 
-drop policy if exists contests_select_self_or_admin on public.contests;
 create policy contests_select_self_or_admin on public.contests
   for select to authenticated
   using (
     member_id in (select m.id from public.members as m where m.auth_user_id = (select auth.uid()))
     or (select public.is_portal_admin())
   );
-drop policy if exists contests_admin_write on public.contests;
 create policy contests_admin_write on public.contests
   for all to authenticated
   using ((select public.is_portal_admin()))
   with check ((select public.is_portal_admin()));
 
-drop policy if exists contest_events_select_authenticated on public.contest_events;
 create policy contest_events_select_authenticated on public.contest_events
   for select to authenticated using (true);
-drop policy if exists contest_events_admin_write on public.contest_events;
 create policy contest_events_admin_write on public.contest_events
   for all to authenticated
   using ((select public.is_portal_admin()))
