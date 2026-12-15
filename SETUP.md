@@ -10,7 +10,7 @@ Create a Vercel project from the GitHub repository and set **Root Directory** to
 
 The production Supabase project, its schema, auth settings, sync Edge Function, and cron are configured separately from Vercel. The current sync implementation now supports both the scheduled 20-member batch and an authenticated on-demand check limited to the signed-in member. Deploy the updated `supabase/sync.ts` to Supabase with JWT verification disabled; it validates the cron secret or the member's bearer token itself. Do not claim live sync works until a linked test account has produced a confirmed LeetCode verification.
 
-Before publishing to members, run `supabase/security_hardening_migration.sql` in the Supabase SQL Editor. The legacy schema gave anonymous users broad read access; this migration removes that access and scopes member rows to their own account. Then run `supabase/question_delete_migration.sql` to enable the admin-only delete action. Deleting a question removes its solve rows for that date.
+Before publishing to members, run `supabase/security_hardening_migration.sql` in the Supabase SQL Editor. The legacy schema gave anonymous users broad read access; this migration removes that access and scopes member rows to their own account. Then run `supabase/question_delete_migration.sql` to enable the admin-only delete action. Deleting a question removes its solve rows for that date. Run `supabase/contest_link_migration.sql` before using the contest link form; it adds an admin-only RPC to save the URL with the title and start time fetched from LeetCode.
 
 ## Member account plan for database review
 

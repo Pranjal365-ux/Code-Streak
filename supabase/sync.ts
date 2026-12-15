@@ -12,6 +12,7 @@ const ist = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata
 const Q = `query($u:String!){matchedUser(username:$u){username}
  recentAcSubmissionList(username:$u,limit:20){titleSlug timestamp}
  userContestRankingHistory(username:$u){attended problemsSolved ranking contest{title startTime}}}`;
+const CONTEST_QUERY = `query($contestSlug:String!){contest(titleSlug:$contestSlug){title titleSlug startTime}}`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
@@ -25,6 +26,40 @@ Deno.serve(async (req) => {
     const { data: authData, error: authError } = await db.auth.getUser(token);
     if (authError || !authData.user) return json({ error: "invalid_session" }, 401);
     authUserId = authData.user.id;
+  }
+
+  const requestBody = await req.json().catch(() => ({}));
+  if (requestBody?.action === "resolve_contest") {
+    if (!authUserId) return json({ error: "authentication_required" }, 401);
+    const { data: caller, error: callerError } = await db.from("members")
+      .select("role,is_active").eq("auth_user_id", authUserId).maybeSingle();
+    if (callerError) return json({ error: callerError.message }, 500);
+    if (!caller?.is_active || caller.role !== "admin") return json({ error: "admin_required" }, 403);
+
+    let url: URL;
+    try { url = new URL(String(requestBody.url || "")); }
+    catch { return json({ error: "invalid_leetcode_contest_url" }, 400); }
+    const match = url.protocol === "https:" && !url.username && !url.password && ["leetcode.com", "www.leetcode.com"].includes(url.hostname.toLowerCase())
+      ? url.pathname.match(/^\/contest\/([a-z0-9-]+)\/?$/i)
+      : null;
+    if (!match) return json({ error: "invalid_leetcode_contest_url" }, 400);
+
+    try {
+      const response = await fetch("https://leetcode.com/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Referer": "https://leetcode.com", "User-Agent": "Mozilla/5.0 (compatible; TDA-Code-Streak/1.0)" },
+        body: JSON.stringify({ query: CONTEST_QUERY, variables: { contestSlug: match[1] } }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error("LeetCode HTTP " + response.status);
+      const payload = await response.json();
+      if (payload?.errors?.length) throw new Error("LeetCode GraphQL: " + String(payload.errors[0]?.message || "query error").slice(0, 160));
+      const contest = payload?.data?.contest;
+      if (!contest?.title || !contest?.startTime) return json({ error: "contest_not_found_or_date_unavailable" }, 404);
+      return json({ title: contest.title, title_slug: contest.titleSlug, starts_at: new Date(Number(contest.startTime) * 1000).toISOString(), url: url.href });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
   }
 
   // Scheduled calls process a rotating batch. A signed-in member can request an immediate check of their own account only.
@@ -92,7 +127,8 @@ Deno.serve(async (req) => {
       if (contests.length) {
         const { error: contestError } = await db.from("contests").upsert(contests);
         if (contestError) throw contestError;
-        const { error: eventError } = await db.from("contest_events").upsert(events, { onConflict: "title" });
+        // Keep a specific contest URL entered by an admin instead of replacing it with the generic contest index.
+        const { error: eventError } = await db.from("contest_events").upsert(events, { onConflict: "title", ignoreDuplicates: true });
         if (eventError) throw eventError;
       }
       ok++;
