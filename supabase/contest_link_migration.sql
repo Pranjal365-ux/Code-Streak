@@ -1,5 +1,14 @@
 -- Run once before using the admin contest link field.
 -- The title must match LeetCode's contest-history title so sync data appears on this event.
+create table if not exists public.contest_event_exclusions (
+  title text primary key,
+  deleted_at timestamptz not null default now(),
+  deleted_by uuid
+);
+alter table public.contest_event_exclusions enable row level security;
+revoke all on public.contest_event_exclusions from anon, authenticated;
+grant all on public.contest_event_exclusions to service_role;
+
 create or replace function public.admin_upsert_contest_event(
   p_title text,
   p_starts_at timestamptz,
@@ -24,6 +33,8 @@ begin
   if p_url is null or p_url !~* '^https://(www\.)?leetcode\.com/contest/[a-z0-9-]+/?([?#].*)?$' then
     raise exception 'invalid_leetcode_contest_url' using errcode = '22023';
   end if;
+
+  delete from public.contest_event_exclusions where title = trim(p_title);
 
   insert into public.contest_events (title, starts_at, event_type, url)
   values (trim(p_title), p_starts_at, 'LeetCode Weekly', trim(p_url))

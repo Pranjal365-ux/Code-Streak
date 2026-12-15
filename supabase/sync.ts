@@ -13,6 +13,7 @@ const Q = `query($u:String!){matchedUser(username:$u){username}
  recentAcSubmissionList(username:$u,limit:20){titleSlug timestamp}
  userContestRankingHistory(username:$u){attended problemsSolved ranking contest{title startTime}}}`;
 const CONTEST_QUERY = `query($contestSlug:String!){contest(titleSlug:$contestSlug){title titleSlug startTime}}`;
+const USER_QUERY = `query($u:String!){matchedUser(username:$u){username}}`;
 
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
@@ -61,6 +62,27 @@ Deno.serve(async (req) => {
       return json({ error: error instanceof Error ? error.message : String(error) }, 502);
     }
   }
+  if (requestBody?.action === "verify_username") {
+    if (!authUserId) return json({ error: "authentication_required" }, 401);
+    const username = String(requestBody.username || "").trim();
+    if (!/^[A-Za-z0-9_-]{1,50}$/.test(username)) return json({ error: "invalid_leetcode_username" }, 400);
+    try {
+      const response = await fetch("https://leetcode.com/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Referer": "https://leetcode.com", "User-Agent": "Mozilla/5.0 (compatible; TDA-Code-Streak/1.0)" },
+        body: JSON.stringify({ query: USER_QUERY, variables: { u: username } }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error("LeetCode HTTP " + response.status);
+      const payload = await response.json();
+      if (payload?.errors?.length) throw new Error("LeetCode GraphQL: " + String(payload.errors[0]?.message || "query error").slice(0, 160));
+      const matchedUsername = payload?.data?.matchedUser?.username;
+      if (!matchedUsername) return json({ error: "leetcode_username_not_found" }, 404);
+      return json({ username: matchedUsername });
+    } catch (error) {
+      return json({ error: error instanceof Error ? error.message : String(error) }, 502);
+    }
+  }
 
   // Scheduled calls process a rotating batch. A signed-in member can request an immediate check of their own account only.
   const memberQuery = db.from("members").select("id,username,auth_user_id,is_active").eq("is_active", true).not("username", "is", null);
@@ -68,7 +90,8 @@ Deno.serve(async (req) => {
     ? await memberQuery.eq("auth_user_id", authUserId).limit(1)
     : await memberQuery.order("synced_at", { nullsFirst: true }).limit(20);
   const { data: questions, error: questionError } = await db.from("questions").select("day,slug");
-  if (error || questionError) return json({ error: (error || questionError)!.message }, 500);
+  const { data: excludedContests, error: exclusionError } = await db.from("contest_event_exclusions").select("title");
+  if (error || questionError || exclusionError) return json({ error: (error || questionError || exclusionError)!.message }, 500);
   if (authUserId && !(members ?? []).length) return json({ error: "link_a_leetcode_username_first" }, 400);
 
   let ok = 0;
@@ -109,8 +132,9 @@ Deno.serve(async (req) => {
         if (solveError) throw solveError;
       }
 
+      const excludedTitles = new Set((excludedContests ?? []).map((row: any) => row.title));
       const history = (data.userContestRankingHistory ?? [])
-        .filter((c: any) => c.attended && ist(new Date(Number(c.contest.startTime) * 1000)) >= FROM);
+        .filter((c: any) => c.attended && !excludedTitles.has(c.contest.title) && ist(new Date(Number(c.contest.startTime) * 1000)) >= FROM);
       const contests = history.map((c: any) => ({
         member_id: member.id,
         title: c.contest.title,
