@@ -14,7 +14,7 @@ const ist = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata
 const Q = `query($u:String!){matchedUser(username:$u){username}
  recentAcSubmissionList(username:$u,limit:20){titleSlug timestamp}
  userContestRankingHistory(username:$u){attended problemsSolved ranking contest{title startTime}}}`;
-const CONTEST_QUERY = `query($contestSlug:String!){contest(titleSlug:$contestSlug){title titleSlug startTime}}`;
+const CONTEST_QUERY = `query($contestSlug:String!){contest(titleSlug:$contestSlug){title titleSlug startTime questions{titleSlug}}}`;
 const USER_QUERY = `query($u:String!){matchedUser(username:$u){username}}`;
 
 Deno.serve(async (req) => {
@@ -100,8 +100,45 @@ Deno.serve(async (req) => {
     : await memberQuery.order("synced_at", { nullsFirst: true }).limit(20);
   const { data: questions, error: questionError } = await db.from("questions").select("day,slug");
   const { data: excludedContests, error: exclusionError } = await db.from("contest_event_exclusions").select("title");
-  if (error || questionError || exclusionError) return json({ error: (error || questionError || exclusionError)!.message }, 500);
+  const { data: scheduledEvents, error: eventQueryError } = await db.from("contest_events")
+    .select("title,starts_at,url").eq("event_type", "LeetCode Weekly");
+  if (error || questionError || exclusionError || eventQueryError) return json({ error: (error || questionError || exclusionError || eventQueryError)!.message }, 500);
   if (authUserId && !(members ?? []).length) return json({ error: "link_a_leetcode_username_first" }, 400);
+
+  // LeetCode's public ranking history omits virtual attempts. Cache each scheduled
+  // contest's official problem slugs so accepted submissions can verify virtual solves.
+  const excludedTitles = new Set((excludedContests ?? []).map((row: any) => row.title));
+  const now = Date.now();
+  const contestDetails: Array<{ title: string; startsAt: string; problemSlugs: Set<string> }> = [];
+  for (const event of scheduledEvents ?? []) {
+    const startsAt = new Date(event.starts_at);
+    if (!event.url || Number.isNaN(startsAt.getTime()) || startsAt.getTime() > now || ist(startsAt) < FROM || excludedTitles.has(event.title)) continue;
+    const match = String(event.url).match(/^https:\/\/(?:www\.)?leetcode\.com\/contest\/([a-z0-9-]+)\/?(?:[?#].*)?$/i);
+    if (!match) continue;
+    try {
+      const response = await fetch("https://leetcode.com/graphql", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "Referer": "https://leetcode.com", "User-Agent": "Mozilla/5.0 (compatible; TDA-Code-Streak/1.0)" },
+        body: JSON.stringify({ query: CONTEST_QUERY, variables: { contestSlug: match[1] } }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error("LeetCode HTTP " + response.status);
+      const payload = await response.json();
+      if (payload?.errors?.length) throw new Error(String(payload.errors[0]?.message || "contest query error").slice(0, 160));
+      const contest = payload?.data?.contest;
+      if (!contest?.title || !Array.isArray(contest.questions)) continue;
+      contestDetails.push({
+        title: String(contest.title),
+        startsAt: startsAt.toISOString(),
+        problemSlugs: new Set(contest.questions.map((q: any) => String(q.titleSlug || "")).filter(Boolean)),
+      });
+    } catch (contestError) {
+      console.warn("Could not load scheduled contest problem list", {
+        title: event.title,
+        error: contestError instanceof Error ? contestError.message : String(contestError),
+      });
+    }
+  }
 
   let ok = 0;
   let failed = 0;
@@ -141,7 +178,6 @@ Deno.serve(async (req) => {
         if (solveError) throw solveError;
       }
 
-      const excludedTitles = new Set((excludedContests ?? []).map((row: any) => row.title));
       const history = (data.userContestRankingHistory ?? [])
         .filter((c: any) => c.attended && !excludedTitles.has(c.contest.title) && ist(new Date(Number(c.contest.startTime) * 1000)) >= FROM);
       const contests = history.map((c: any) => ({
@@ -163,6 +199,41 @@ Deno.serve(async (req) => {
         // Keep a specific contest URL entered by an admin instead of replacing it with the generic contest index.
         const { error: eventError } = await db.from("contest_events").upsert(events, { onConflict: "title", ignoreDuplicates: true });
         if (eventError) throw eventError;
+      }
+
+      // For a scheduled contest without an official attended-history row, count
+      // unique accepted submissions for its official problems from contest start
+      // onward. This makes public virtual attempts visible; LeetCode does not expose
+      // the virtual-session boundary, so later practice on those same problems also
+      // qualifies. Keep the maximum previously seen count when it falls outside the
+      // recent-submission window.
+      const officialTitles = new Set(history.map((c: any) => c.contest.title));
+      const { data: previousContests, error: previousError } = await db.from("contests")
+        .select("title,solved").eq("member_id", member.id);
+      if (previousError) throw previousError;
+      const previousByTitle = new Map((previousContests ?? []).map((c: any) => [c.title, Number(c.solved) || 0]));
+      const acceptedBySlug = new Map<string, number>();
+      for (const submission of data.recentAcSubmissionList ?? []) {
+        const slug = String(submission.titleSlug || "");
+        const timestamp = Number(submission.timestamp) * 1000;
+        if (slug && Number.isFinite(timestamp)) acceptedBySlug.set(slug, Math.max(acceptedBySlug.get(slug) || 0, timestamp));
+      }
+      const virtualContestRows = contestDetails
+        .filter((contest) => !officialTitles.has(contest.title))
+        .map((contest) => {
+          const start = new Date(contest.startsAt).getTime();
+          const solvedNow = [...contest.problemSlugs].filter((slug) => (acceptedBySlug.get(slug) || 0) >= start).length;
+          return {
+            member_id: member.id,
+            title: contest.title,
+            solved: Math.max(previousByTitle.get(contest.title) || 0, solvedNow),
+            rank: null,
+            held_at: contest.startsAt,
+          };
+        }).filter((contest) => contest.solved > 0);
+      if (virtualContestRows.length) {
+        const { error: virtualError } = await db.from("contests").upsert(virtualContestRows);
+        if (virtualError) throw virtualError;
       }
       ok++;
     } catch (error) {
