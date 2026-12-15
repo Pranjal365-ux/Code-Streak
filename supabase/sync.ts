@@ -1,0 +1,100 @@
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const FROM = "2026-12-01";
+const ist = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
+const Q = `query($u:String!){matchedUser(username:$u){username}
+ recentAcSubmissionList(username:$u,limit:20){titleSlug timestamp}
+ userContestRankingHistory(username:$u){attended problemsSolved ranking contest{title startTime}}}`;
+
+Deno.serve(async (req) => {
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+  const secret = Deno.env.get("CRON_SECRET");
+  const cronRequest = Boolean(secret && req.headers.get("x-secret") === secret);
+  let authUserId: string | null = null;
+  if (!cronRequest) {
+    const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
+    if (!token) return Response.json({ error: "authentication_required" }, { status: 401 });
+    const { data: authData, error: authError } = await db.auth.getUser(token);
+    if (authError || !authData.user) return Response.json({ error: "invalid_session" }, { status: 401 });
+    authUserId = authData.user.id;
+  }
+
+  // Scheduled calls process a rotating batch. A signed-in member can request an immediate check of their own account only.
+  const memberQuery = db.from("members").select("id,username,auth_user_id,is_active").eq("is_active", true).not("username", "is", null);
+  const { data: members, error } = authUserId
+    ? await memberQuery.eq("auth_user_id", authUserId).limit(1)
+    : await memberQuery.order("synced_at", { nullsFirst: true }).limit(20);
+  const { data: questions, error: questionError } = await db.from("questions").select("day,slug");
+  if (error || questionError) return Response.json({ error: (error || questionError)!.message }, { status: 500 });
+  if (authUserId && !(members ?? []).length) return Response.json({ error: "link_a_leetcode_username_first" }, { status: 400 });
+
+  let ok = 0;
+  let failed = 0;
+  for (const member of members ?? []) {
+    let syncError: string | null = null;
+    try {
+      const response = await fetch("https://leetcode.com/graphql", {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "Referer": "https://leetcode.com",
+          "User-Agent": "Mozilla/5.0 (compatible; TDA-Code-Streak/1.0)",
+        },
+        body: JSON.stringify({ query: Q, variables: { u: member.username } }),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!response.ok) throw new Error("LeetCode HTTP " + response.status);
+      const payload = await response.json();
+      if (payload?.errors?.length) throw new Error("LeetCode GraphQL: " + String(payload.errors[0]?.message || "query error").slice(0, 160));
+      const data = payload?.data;
+      if (!data?.matchedUser) throw new Error("Username not found");
+
+      const accepted = [];
+      for (const submission of data.recentAcSubmissionList ?? []) {
+        const at = new Date(Number(submission.timestamp) * 1000);
+        const question = (questions ?? []).find((q) => q.slug === submission.titleSlug && q.day === ist(at));
+        if (question) accepted.push({
+          member_id: member.id,
+          day: question.day,
+          solved_at: at.toISOString(),
+          manual: false,
+        });
+      }
+      if (accepted.length) {
+        // Verified data overrides a manual note for the same member and scheduled day.
+        const { error: solveError } = await db.from("solves").upsert(accepted);
+        if (solveError) throw solveError;
+      }
+
+      const history = (data.userContestRankingHistory ?? [])
+        .filter((c: any) => c.attended && ist(new Date(Number(c.contest.startTime) * 1000)) >= FROM);
+      const contests = history.map((c: any) => ({
+        member_id: member.id,
+        title: c.contest.title,
+        solved: Number(c.problemsSolved) || 0,
+        rank: Number(c.ranking) || null,
+        held_at: new Date(Number(c.contest.startTime) * 1000).toISOString(),
+      }));
+      const events = history.map((c: any) => ({
+        title: c.contest.title,
+        starts_at: new Date(Number(c.contest.startTime) * 1000).toISOString(),
+        event_type: "LeetCode Weekly",
+        url: "https://leetcode.com/contest/",
+      }));
+      if (contests.length) {
+        const { error: contestError } = await db.from("contests").upsert(contests);
+        if (contestError) throw contestError;
+        const { error: eventError } = await db.from("contest_events").upsert(events, { onConflict: "title" });
+        if (eventError) throw eventError;
+      }
+      ok++;
+    } catch (error) {
+      syncError = error instanceof Error ? error.message : String(error);
+      failed++;
+    }
+    await db.from("members").update({ synced_at: new Date().toISOString(), sync_error: syncError }).eq("id", member.id);
+    await new Promise((resolve) => setTimeout(resolve, 400));
+  }
+  return Response.json({ checked: (members ?? []).length, ok, failed });
+});

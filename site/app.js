@@ -1,0 +1,346 @@
+/* TDA Code Streak member portal.
+ * The ?preview=1 route intentionally uses sample data only; it never authenticates.
+ * Live member and leaderboard data will be connected to the reviewed database contract.
+ */
+// Remove accidentally pasted credentials/tokens from the address bar and current history entry.
+{
+  const currentUrl = new URL(window.location.href);
+  const sensitiveParams = ['password', 'access_token', 'refresh_token', 'token', 'apikey', 'secret', 'service_role'];
+  if ([...currentUrl.searchParams.keys()].some((key) => sensitiveParams.includes(key.toLowerCase()))) {
+    window.history.replaceState(null, document.title, `${currentUrl.pathname}${currentUrl.hash}`);
+  }
+}
+const $ = (id) => document.getElementById(id);
+const previewMode = new URLSearchParams(location.search).get('preview') === '1';
+const configReady = typeof SUPABASE_URL === 'string' && /^https:\/\/.+\.supabase\.co$/.test(SUPABASE_URL)
+  && typeof SUPABASE_ANON_KEY === 'string' && SUPABASE_ANON_KEY.length > 20 && !SUPABASE_ANON_KEY.includes('PASTE');
+const db = configReady && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: window.localStorage } }) : null;
+const IST = 'Asia/Kolkata';
+const PTS = { Easy: 10, Medium: 20, Hard: 30 };
+let currentMember = null;
+let currentView = 'dashboard';
+let portalData = null;
+let boardPeriod = 'week';
+let questionFilter = 'all';
+let toastTimer = null;
+
+const sampleData = {
+  member: { name: 'Demo Member', username: 'demo_profile', role: 'member', streak: 6, solved: 18, points: 360, contestSolved: 4 },
+  today: { day: istDate(), title: 'Two Sum', slug: 'two-sum', difficulty: 'Easy', points: 10, note: 'Return the indices of the two numbers that add up to the target.' },
+  questions: [
+    { day: istDate(), title: 'Two Sum', slug: 'two-sum', difficulty: 'Easy', points: 10, solved: true },
+    { day: addDays(istDate(), -1), title: 'Valid Parentheses', slug: 'valid-parentheses', difficulty: 'Easy', points: 10, solved: true },
+    { day: addDays(istDate(), -2), title: 'Longest Substring Without Repeating Characters', slug: 'longest-substring-without-repeating-characters', difficulty: 'Medium', points: 20, solved: true },
+    { day: addDays(istDate(), -3), title: 'Merge Intervals', slug: 'merge-intervals', difficulty: 'Medium', points: 20, solved: true },
+    { day: addDays(istDate(), -4), title: 'Binary Tree Maximum Path Sum', slug: 'binary-tree-maximum-path-sum', difficulty: 'Hard', points: 30, solved: true },
+    { day: addDays(istDate(), -5), title: 'Best Time to Buy and Sell Stock', slug: 'best-time-to-buy-and-sell-stock', difficulty: 'Easy', points: 10, solved: true },
+    { day: addDays(istDate(), -6), title: 'Product of Array Except Self', slug: 'product-of-array-except-self', difficulty: 'Medium', points: 20, solved: false },
+    { day: addDays(istDate(), -7), title: 'Climbing Stairs', slug: 'climbing-stairs', difficulty: 'Easy', points: 10, solved: true },
+  ],
+  leaderboard: [
+    { name: 'Member A', streak: 12, solved: 22, contest: 5, points: 510 },
+    { name: 'Member B', streak: 9, solved: 20, contest: 4, points: 440 },
+    { name: 'Demo Member', streak: 6, solved: 18, contest: 4, points: 360, isMe: true },
+    { name: 'Member C', streak: 5, solved: 16, contest: 2, points: 300 },
+    { name: 'Member D', streak: 3, solved: 13, contest: 3, points: 270 },
+  ],
+  contests: [
+    { title: 'Weekly Contest 482', day: '2026-12-20', time: '8:00 AM IST', type: 'LeetCode Weekly', solved: 0, rank: null, status: 'upcoming' },
+    { title: 'Weekly Contest 481', day: '2026-12-13', time: '8:00 AM IST', type: 'LeetCode Weekly', solved: 2, rank: 1843, status: 'completed' },
+    { title: 'Weekly Contest 480', day: '2026-12-06', time: '8:00 AM IST', type: 'LeetCode Weekly', solved: 2, rank: 2451, status: 'completed' },
+  ]
+};
+
+function istDate(date = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
+  const pick = (t) => parts.find((p) => p.type === t)?.value || '00';
+  return `${pick('year')}-${pick('month')}-${pick('day')}`;
+}
+function addDays(iso, days) { const [y, m, d] = iso.split('-').map(Number); const dt = new Date(Date.UTC(y, m - 1, d + days)); return dt.toISOString().slice(0, 10); }
+function escapeHtml(value) { return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]); }
+function parseCsv(text) {
+  const rows = []; let row = []; let field = ''; let quoted = false;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quoted && ch === '"' && text[i + 1] === '"') { field += '"'; i++; }
+    else if (ch === '"') quoted = !quoted;
+    else if (!quoted && ch === ',') { row.push(field.trim()); field = ''; }
+    else if (!quoted && (ch === '\n' || ch === '\r')) { if (ch === '\r' && text[i + 1] === '\n') i++; row.push(field.trim()); if (row.some(Boolean)) rows.push(row); row = []; field = ''; }
+    else field += ch;
+  }
+  row.push(field.trim()); if (row.some(Boolean)) rows.push(row);
+  return rows;
+}
+function initials(name = 'Member') { return name.trim().split(/\s+/).slice(0, 2).map((x) => x[0]?.toUpperCase() || '').join('') || 'M'; }
+function niceDate(iso, options = { weekday: 'short', day: 'numeric', month: 'short' }) { const [y, m, d] = iso.split('-').map(Number); return new Intl.DateTimeFormat('en-IN', { ...options, timeZone: IST }).format(new Date(Date.UTC(y, m - 1, d, 12))); }
+function difficultyClass(value = '') { return String(value).toLowerCase(); }
+function showToast(message) { const node = $('toast'); node.textContent = message; node.classList.remove('hidden'); clearTimeout(toastTimer); toastTimer = setTimeout(() => node.classList.add('hidden'), 3600); }
+function setMessage(id, message = '', kind = 'error') { const node = $(id); if (!node) return; node.textContent = message; node.style.color = kind === 'success' ? 'var(--green)' : 'var(--red)'; }
+
+function setScreen(screen) {
+  $('auth-screen').classList.toggle('hidden', screen !== 'auth');
+  $('password-screen').classList.toggle('hidden', screen !== 'password');
+  $('app').classList.toggle('hidden', screen !== 'app');
+}
+
+function samplePreview() {
+  currentMember = sampleData.member;
+  portalData = sampleData;
+  $('preview-banner').classList.remove('hidden');
+  enterApp();
+}
+
+async function signIn(event) {
+  event.preventDefault();
+  setMessage('login-message', '');
+  if (!db) { setMessage('login-message', 'Live sign-in is not connected yet. Use Preview to review the interface.'); return; }
+  const email = $('login-email').value.trim().toLowerCase();
+  const password = $('login-password').value;
+  const button = $('login-form').querySelector('button[type="submit"]');
+  button.disabled = true; button.textContent = 'Signing in…';
+  try {
+    const { data, error } = await db.auth.signInWithPassword({ email, password });
+    if (error) throw error;
+    const { data: member, error: profileError } = await db.rpc('get_my_account_status');
+    if (profileError || !member) {
+      await db.auth.signOut();
+      throw new Error('This login is not linked to a member profile yet. Contact the TDA admin.');
+    }
+    currentMember = member;
+    if (member.must_change_password) { setScreen('password'); return; }
+    await loadLivePortal();
+    enterApp();
+  } catch (error) {
+    setMessage('login-message', error.message || 'Could not sign in. Check your learner ID and password.');
+  } finally { button.disabled = false; button.innerHTML = 'Sign in <span aria-hidden="true">→</span>'; }
+}
+
+async function changeInitialPassword(event) {
+  event.preventDefault();
+  setMessage('password-message', '');
+  const password = $('new-password').value;
+  if (password.length < 12) return setMessage('password-message', 'Choose a password with at least 12 characters.');
+  if (password !== $('confirm-password').value) return setMessage('password-message', 'The passwords do not match.');
+  const button = $('password-form').querySelector('button[type="submit"]'); button.disabled = true; button.textContent = 'Saving…';
+  try {
+    const { error } = await db.functions.invoke('change-initial-password', { body: { new_password: password } });
+    if (error) throw error;
+    currentMember.must_change_password = false;
+    await loadLivePortal();
+    enterApp();
+  } catch (error) { setMessage('password-message', error.message || 'Could not update your password.'); }
+  finally { button.disabled = false; button.textContent = 'Save password and continue →'; }
+}
+
+async function loadLivePortal() {
+  if (!db) throw new Error('Database is not configured.');
+  const { data, error } = await db.rpc('get_member_portal');
+  if (error) throw new Error('Your account is signed in, but the member dashboard is not connected yet. Contact the TDA admin.');
+  portalData = data;
+  currentMember = { ...currentMember, ...(data?.member || {}) };
+}
+
+function enterApp() {
+  setScreen('app');
+  const name = currentMember?.name || 'Member';
+  $('side-name').textContent = name;
+  $('side-avatar').textContent = initials(name);
+  $('top-avatar').textContent = initials(name);
+  $('side-handle').textContent = currentMember?.username ? `@${currentMember.username}` : 'LeetCode not linked';
+  const n = currentMember?.streak ?? 0;
+  $('top-streak').textContent = `${n} day streak`;
+  const now = new Date();
+  $('today-label').textContent = new Intl.DateTimeFormat('en-IN', { timeZone: IST, weekday: 'long', day: 'numeric', month: 'long' }).format(now);
+  $('admin-nav').classList.toggle('hidden', currentMember?.role !== 'admin');
+  showView(currentView);
+}
+
+function navMarkup(active) {
+  document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === active));
+}
+function showView(name) {
+  if (name === 'admin' && currentMember?.role !== 'admin') name = 'dashboard';
+  currentView = name; navMarkup(name);
+  const root = $('view');
+  const renderers = { dashboard: renderDashboard, questions: renderQuestions, progress: renderProgress, leaderboard: renderLeaderboard, contests: renderContests, profile: renderProfile, admin: renderAdmin };
+  root.innerHTML = (renderers[name] || renderDashboard)();
+  root.focus({ preventScroll: true });
+  bindViewActions();
+}
+
+function memberData() { return portalData?.member || currentMember || (previewMode ? sampleData.member : { name: 'Member', streak: 0, solved: 0, points: 0, contestSolved: 0 }); }
+function questionsData() { return portalData?.questions || (previewMode ? sampleData.questions : []); }
+function todayQuestion() { return portalData?.today || (previewMode ? sampleData.today : null); }
+function boardData() { return portalData?.leaderboards?.[boardPeriod] || portalData?.leaderboard || (previewMode ? sampleData.leaderboard : []); }
+function contestData() { return portalData?.contests || (previewMode ? sampleData.contests : []); }
+
+function renderHeader(title, sub, action = '') {
+  return `<div class="page-heading"><div><div class="eyebrow">TDA Code Streak</div><h1>${title}</h1><p>${sub}</p></div>${action ? `<div class="heading-actions">${action}</div>` : ''}</div>`;
+}
+function statCard(label, value, foot, icon) { return `<article class="stat-card"><div class="stat-top"><span>${label}</span><span class="stat-icon">${icon}</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></article>`; }
+function weekDots() {
+  const today = istDate();
+  const mondayOffset = (new Date(`${today}T12:00:00+05:30`).getUTCDay() + 6) % 7;
+  const monday = addDays(today, -mondayOffset);
+  const solved = new Set(questionsData().filter((q) => q.solved).map((q) => q.day));
+  return ['M','T','W','T','F','S','S'].map((w, i) => {
+    const day = addDays(monday, i); const cls = `${solved.has(day) ? 'done' : day < today ? 'missed' : ''} ${day === today ? 'today' : ''}`;
+    return `<div class="day-dot ${cls}">${w}<i>${Number(day.slice(-2))}</i></div>`;
+  }).join('');
+}
+function miniLeaderboard() {
+  return boardData().slice(0, 4).map((m, i) => `<div class="leader-row"><span class="rank ${i===0?'gold':''}">${i+1}</span><div><div class="leader-name">${escapeHtml(m.name)}</div><div class="leader-sub">${m.streak} day streak · ${m.solved} questions</div></div><div class="leader-points">${m.points}<small class="muted"> pts</small></div></div>`).join('');
+}
+function renderDashboard() {
+  const m = memberData(); const q = todayQuestion(); const contestNext = contestData().find((c) => c.status === 'upcoming');
+  const solvedCount = questionsData().filter((x) => x.solved).length;
+  const dailyMarkup = q ? `<article class="daily-card"><div class="daily-top"><span class="eyebrow">Today’s challenge · ${niceDate(istDate())}</span><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span></div><h2>${escapeHtml(q.title)}</h2><p>${escapeHtml(q.note || 'Solve today’s scheduled LeetCode problem and keep building your streak.')}</p><div class="daily-meta"><span>✧ ${q.points ?? PTS[q.difficulty] ?? 0} points</span><span>◷ Daily question</span><span>◎ Verified from LeetCode</span></div><div class="daily-actions"><a class="btn" href="https://leetcode.com/problems/${encodeURIComponent(q.slug)}/" target="_blank" rel="noopener">Solve on LeetCode ↗</a><button class="btn secondary" data-action="refresh-status">Check verification</button></div><div class="progress-strip"><div><strong id="today-status">${q.solved ? 'Verified solve recorded' : 'Waiting for your accepted submission'}</strong><div class="progress-track"><span style="width:${q.solved ? 100 : 14}%"></span></div></div><span>${q.solved ? 'Complete ✓' : 'Auto-checks every 5 min · check now anytime'}</span></div></article>` : `<article class="panel"><div class="eyebrow">Today’s challenge</div><h2>No question scheduled yet</h2><p class="muted">The TDA admin will add today’s LeetCode question. Once it’s scheduled, it will appear here.</p></article>`;
+  return `${renderHeader(`Hey, ${escapeHtml((m.name || 'Member').split(' ')[0])} 👋`, 'Your next small win is waiting.')}
+    <section class="grid stats-grid">${statCard('Current streak', `${m.streak ?? 0}<small> days</small>`, 'Keep the daily rhythm going', '✦')}${statCard('Questions solved', m.solved ?? solvedCount, 'Verified daily challenges', '▤')}${statCard('Your points', m.points ?? 0, 'Daily + contest points', '✧')}${statCard('Contest problems', m.contestSolved ?? 0, 'Across weekly contests', '♜')}</section>
+    <section class="grid two-col"><div>
+      ${dailyMarkup}
+      <article class="panel"><div class="panel-head"><div><h2>This week</h2><small class="muted">Your verified activity · IST</small></div><button class="text-link" data-view-link="progress">View calendar →</button></div><div class="week-dots">${weekDots()}</div></article>
+    </div><div class="grid"><article class="panel streak-panel"><div class="panel-head"><div><div class="eyebrow">Your best habit</div><h2>Daily streak</h2></div><span class="streak-spark">✦</span></div><div class="streak-number">${m.streak ?? 0}<small> days</small></div><p class="muted">${(m.streak ?? 0) > 0 ? 'You’re showing up consistently. Keep it alive today.' : 'Solve today’s question to start your streak.'}</p><div class="week-dots">${weekDots()}</div><button class="btn secondary small" data-view-link="progress">See my progress</button></article>
+      <article class="panel"><div class="panel-head"><h2>Leaderboard</h2><button class="text-link" data-view-link="leaderboard">Full board →</button></div><div class="leader-list">${miniLeaderboard()}</div></article>
+      <article class="panel"><div class="panel-head"><h2>Next contest</h2><button class="text-link" data-view-link="contests">All contests →</button></div>${contestNext ? `<div class="mini-contest"><div class="contest-date">${niceDate(contestNext.day)} · ${escapeHtml(contestNext.time)}</div><h3>${escapeHtml(contestNext.title)}</h3><p>${escapeHtml(contestNext.type)} · Compete, then let LeetCode sync your result.</p></div>` : '<div class="empty-state">No upcoming contest is scheduled.</div>'}</article>
+    </div></section>`;
+}
+
+function renderQuestions() {
+  const qs = questionsData().slice().sort((a,b) => b.day.localeCompare(a.day));
+  const rows = qs.filter((q) => questionFilter === 'all' || (questionFilter === 'solved' ? q.solved : !q.solved)).map((q) => `<article class="question-row"><div class="question-day">${niceDate(q.day, { weekday:'short', day:'numeric', month:'short' })}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span> · ${q.points ?? PTS[q.difficulty] ?? 0} points</p></div><div class="question-status ${q.solved?'status-ok':'status-pending'}">${q.solved?'✓ Verified':'○ Not yet verified'}</div></article>`).join('');
+  return `${renderHeader('Daily questions', 'A steady mix of Easy, Medium, and Hard. Progress is verified against LeetCode.')}
+    <section class="panel"><div class="panel-head"><div><h2>Challenge history</h2><small class="muted">Showing scheduled days in India Standard Time</small></div><div class="tabs"><button class="tab ${questionFilter==='all'?'active':''}" data-question-filter="all">All</button><button class="tab ${questionFilter==='solved'?'active':''}" data-question-filter="solved">Verified</button><button class="tab ${questionFilter==='open'?'active':''}" data-question-filter="open">To do</button></div></div><div class="question-list">${rows || '<div class="empty-state"><strong>No questions in this view</strong>Questions will appear here when TDA schedules them.</div>'}</div></section>
+    <div class="legend"><span><i></i> LeetCode-verified</span><span>Updates on request or during scheduled sync</span></div>`;
+}
+
+function calendarMarkup() {
+  const today = istDate(); const [y,m] = today.split('-').map(Number); const first = new Date(y,m-1,1); const start = (first.getDay()+6)%7; const days = new Date(y,m,0).getDate();
+  const qMap = new Map(questionsData().map((q) => [q.day, q]));
+  const lead = '<div class="calendar-day blank"></div>'.repeat(start);
+  let body = '';
+  for(let d=1;d<=days;d++) { const day=`${today.slice(0,8)}${String(d).padStart(2,'0')}`; const q=qMap.get(day); const cls=q?.solved?'verified':q?.manual?'manual':q&&!q.solved&&day<today?'missed':''; body += `<div class="calendar-day ${cls} ${day===today?'today':''}" title="${q?`${q.title} · ${q.solved?'verified':q.manual?'admin note only':'not verified'}`:day}">${d}</div>`; }
+  return `${lead}${body}`;
+}
+function renderProgress() {
+  const m=memberData(); const qs=questionsData(); const solved=qs.filter(q=>q.solved).length; const points=qs.filter(q=>q.solved).reduce((n,q)=>n+(q.points??PTS[q.difficulty]??0),0);
+  return `${renderHeader('My progress', 'Your challenge history, streak, and points. Only LeetCode-verified daily solves count.')}
+    <section class="grid stats-grid">${statCard('Current streak', `${m.streak??0}<small> days</small>`, 'Based on scheduled daily questions', '✦')}${statCard('Verified solves', solved, 'Matched to the assigned question and date', '✓')}${statCard('Daily points', points, 'Easy 10 · Medium 20 · Hard 30', '✧')}${statCard('Best streak', m.bestStreak??Math.max(m.streak??0,8), 'Your personal record', '♛')}</section>
+    <section class="panel"><div class="panel-head"><div><h2>${new Intl.DateTimeFormat('en-IN',{month:'long',year:'numeric',timeZone:IST}).format(new Date())}</h2><small class="muted">A filled day means an accepted solve matched the daily challenge.</small></div><button class="btn ghost small" data-view-link="questions">Question history</button></div><div class="calendar-month"><div class="calendar-weekday">Mon</div><div class="calendar-weekday">Tue</div><div class="calendar-weekday">Wed</div><div class="calendar-weekday">Thu</div><div class="calendar-weekday">Fri</div><div class="calendar-weekday">Sat</div><div class="calendar-weekday">Sun</div>${calendarMarkup()}</div><div class="legend"><span><i></i> Verified solve</span><span><i class="legend-manual"></i> Admin note (does not count)</span><span>Dashed = missed assigned question</span></div></section>`;
+}
+
+function renderLeaderboard() {
+  const rows=boardData().slice().sort((a,b)=>b.points-a.points||b.streak-a.streak||a.name.localeCompare(b.name));
+  const filtered=rows.filter((r)=>!$('leader-search')||r.name.toLowerCase().includes($('leader-search').value.toLowerCase()));
+  return `${renderHeader('Leaderboard', 'Friendly competition, verified daily progress, and weekly contest points.')}
+    <section class="panel"><div class="panel-head"><div><h2>ManComm challenge</h2><small class="muted">Names and scores are visible to signed-in members.</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}${i===0?' ✦':''}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right">${r.streak}</td><td class="right">${r.solved}</td><td class="right">${r.contest}</td><td class="right"><strong>${r.points}</strong></td></tr>`).join('')}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Ranks update after verified syncs</span></div></section>`;
+}
+
+function renderContests() {
+  const contests=contestData().slice().sort((a,b)=>a.day.localeCompare(b.day));
+  return `${renderHeader('Weekly contests', 'Compete on LeetCode each week. Participation and solved counts sync automatically.')}
+    <section class="grid stats-grid">${statCard('Problems solved', memberData().contestSolved??0, 'Across tracked contests', '♜')}${statCard('Contest points', (memberData().contestSolved??0)*15, '15 points for each problem', '✧')}${statCard('Contests entered', contests.filter(c=>c.status==='completed').length, 'From your LeetCode history', '◷')}${statCard('Next up', contests.filter(c=>c.status==='upcoming').length?'Sunday':'—', 'Check LeetCode for the official start time', '↗')}</section>
+    <section class="panel"><div class="panel-head"><div><h2>Contest schedule and results</h2><small class="muted">Times shown in IST. Verify the official LeetCode contest page before each event.</small></div><a class="btn ghost small" href="https://leetcode.com/contest/" target="_blank" rel="noopener">LeetCode contests ↗</a></div><div class="contest-list">${contests.map((c)=>`<article class="contest-card"><div class="contest-datebox"><strong>${c.day.slice(-2)}</strong><span>${new Intl.DateTimeFormat('en-IN',{month:'short',timeZone:IST}).format(new Date(`${c.day}T12:00:00+05:30`))}</span></div><div class="contest-detail"><h3>${escapeHtml(c.title)}</h3><p>${escapeHtml(c.type)} · ${escapeHtml(c.time)} · ${c.status==='upcoming'?'Upcoming':'Completed'}</p></div><div class="contest-result">${c.status==='completed'?`<strong>${c.solved} solved</strong><span>${c.rank?`Rank ${c.rank}`:'Result synced'}</span>`:'<strong>—</strong><span>Not started</span>'}</div></article>`).join('') || '<div class="empty-state"><strong>No contests listed</strong>Contest details will show here once scheduled.</div>'}</div></section>`;
+}
+
+function renderProfile() {
+  const m=memberData();
+  return `${renderHeader('My profile', 'Manage your LeetCode link and member account.')}
+    <section class="profile-grid"><article class="panel profile-card"><div class="avatar">${initials(m.name)}</div><h2>${escapeHtml(m.name||'Member')}</h2><p>ManComm · December DSA challenge</p><span class="pill">${m.role==='admin'?'Administrator':'Member account'}</span></article><article class="panel"><div class="panel-head"><h2>Account details</h2></div><div class="profile-detail"><span class="muted">Sign-in</span><strong>Institutional learner ID</strong></div><div class="profile-detail"><span class="muted">LeetCode username</span><strong>${m.username?`@${escapeHtml(m.username)}`:'Not linked yet'}</strong></div><div class="profile-detail"><span class="muted">Verification</span><strong>LeetCode accepted submissions</strong></div><div class="admin-box"><h3>Link your LeetCode profile</h3><p>Your username is used only to verify daily solves and contest results. Keep your LeetCode profile public so the sync can read your recent activity.</p><div class="field"><label for="profile-username">LeetCode username</label><input id="profile-username" type="text" placeholder="e.g. your_leetcode_handle" value="${escapeHtml(m.username||'')}"></div><button class="btn small" data-action="save-username">Save username</button><p class="muted" style="margin:12px 0 0">Your username is private to signed-in members and used for LeetCode verification.</p></div><div class="admin-box"><h3>Change your password</h3><p>Use a private password of at least 12 characters. Don’t reuse your registration number.</p><div class="field"><label for="profile-new-password">New password</label><input id="profile-new-password" type="password" autocomplete="new-password" minlength="12"></div><div class="field"><label for="profile-confirm-password">Confirm new password</label><input id="profile-confirm-password" type="password" autocomplete="new-password" minlength="12"></div><button class="btn ghost small" data-action="change-password">Update password</button></div><div class="admin-box"><h3>Password and sign-in help</h3><p>Use your institutional learner ID. Never share your password or registration number. Contact the TDA admin for an account reset.</p><button class="btn ghost small" data-action="password-help">Get account help</button></div></article></section>`;
+}
+
+function renderAdmin() {
+  if (memberData().role !== 'admin') return `${renderHeader('Admin tools','You do not have admin access.') }<div class="empty-state"><strong>Restricted area</strong>Sign in with the TDA admin account to continue.</div>`;
+  const people = portalData?.adminMembers || [];
+  const errors = portalData?.syncErrors || [];
+  const scheduled = questionsData().slice().sort((a,b)=>a.day.localeCompare(b.day));
+  return `${renderHeader('Admin tools','Manage the daily challenge and member account setup.')}
+    <section class="grid two-col">
+      <article class="panel"><div class="panel-head"><h2>Question schedule</h2><span class="pill">Admin only</span></div><p class="muted">Add one LeetCode problem per date. Use the official slug and difficulty.</p><textarea id="question-schedule" class="search" style="max-width:none;min-height:125px;resize:vertical" placeholder="2026-12-16,valid-parentheses,Easy\n2026-12-17,merge-intervals,Medium"></textarea><button class="btn small" data-action="save-questions">Save schedule</button></article>
+      <article class="panel"><div class="panel-head"><h2>Scheduled questions</h2><span class="pill">${scheduled.length} total</span></div><div class="question-list">${scheduled.map(q=>`<div class="question-row"><div class="question-day">${niceDate(q.day)}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p>${escapeHtml(q.difficulty)} · ${escapeHtml(q.slug)}</p></div><button class="btn ghost small danger-action" data-action="delete-question" data-day="${escapeHtml(q.day)}">Delete</button></div>`).join('')||'<div class="empty-state">No scheduled questions.</div>'}</div></article>
+      <article class="panel"><div class="panel-head"><h2>Member accounts</h2><span class="pill">114 roster + demo</span></div><p class="muted">Choose a CSV with only name, learner ID email, and registration number in that order. The registration number is used as a temporary password and isn’t saved in the member table. Members must replace it before viewing the portal.</p><input id="member-file" class="search" style="max-width:none;margin:8px 0 14px" type="file" accept=".csv,text/csv" aria-label="Choose sanitized member CSV"><button class="btn secondary small" data-action="provision-members">Create member accounts</button><p id="member-import-status" class="muted" role="status" aria-live="polite" style="margin:13px 0 0">Use a sanitized CSV only. Add LeetCode usernames later in member profiles. Never include phone numbers, unrelated IDs, or send initial passwords in group chat.</p></article>
+      <article class="panel"><div class="panel-head"><h2>Sync health</h2></div><div class="profile-detail"><span class="muted">Schedule</span><strong>Every 5 minutes · up to 20 members</strong></div><p class="muted">Members without a LeetCode username are skipped until they link one.</p>${errors.length?`<ul>${errors.map(e=>`<li>${escapeHtml(e.name)} (@${escapeHtml(e.username||'unlinked')}): ${escapeHtml(e.error)}</li>`).join('')}</ul>`:'<p class="status-ok">No member sync errors reported.</p>'}</article>
+      <article class="panel"><div class="panel-head"><h2>Manual admin note</h2></div><p class="muted">A note is visible on the calendar but never counts as a verified solve, streak, or points.</p><select id="manual-member" class="search" style="max-width:none;margin-bottom:10px"><option value="">Choose member</option>${people.map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</select><input id="manual-day" class="search" style="max-width:none;margin-bottom:10px" type="date"><button class="btn ghost small" data-action="manual-mark">Save admin note</button></article>
+      <article class="panel"><div class="panel-head"><h2>Weekly contests</h2></div><p class="muted">Add the verified contest name and start time. Attendance and problem counts sync from LeetCode after the contest.</p><div class="field"><label for="contest-title">Contest name</label><input id="contest-title" type="text" placeholder="Weekly Contest 483" maxlength="120"></div><div class="field"><label for="contest-start">Start time (your local time)</label><input id="contest-start" type="datetime-local"></div><button class="btn small" data-action="save-contest">Add contest</button><a class="btn ghost small" style="margin-left:8px" href="https://leetcode.com/contest/" target="_blank" rel="noopener">Check LeetCode ↗</a></article>
+    </section>`;
+}
+
+function bindViewActions() {
+  document.querySelectorAll('[data-view]').forEach((b)=>b.onclick=()=>showView(b.dataset.view));
+  document.querySelectorAll('[data-view-link]').forEach((b)=>b.onclick=()=>showView(b.dataset.viewLink));
+  document.querySelectorAll('[data-board-period]').forEach((b)=>b.onclick=()=>{boardPeriod=b.dataset.boardPeriod;showView('leaderboard');});
+  document.querySelectorAll('[data-question-filter]').forEach((b)=>b.onclick=()=>{questionFilter=b.dataset.questionFilter;showView('questions');});
+  const search=$('leader-search'); if(search) search.oninput=()=>{const value=search.value;showView('leaderboard');const next=$('leader-search');next.value=value;next.focus();next.setSelectionRange(value.length,value.length);};
+  document.querySelectorAll('[data-action="refresh-status"]').forEach((b)=>b.onclick=async()=>{if(previewMode){showToast('Preview only: no LeetCode check was made.');return;}b.disabled=true;b.textContent='Checking…';try{const {data,error}=await db.functions.invoke('sync',{body:{}});if(error)throw error;if(data?.error)throw new Error(data.error);await loadLivePortal();showView(currentView);showToast(data?.cooldown?'Checked recently; showing latest verified progress.':`LeetCode checked: ${data?.ok ?? 0} account updated.`);}catch(e){showToast(e.message||'Could not check LeetCode right now.');}finally{b.disabled=false;b.textContent='Check verification';}});
+  document.querySelectorAll('[data-action="save-username"]').forEach((b)=>b.onclick=async()=>{const username=$('profile-username')?.value.trim();if(!username)return showToast('Enter your LeetCode username first.');if(!db||previewMode)return showToast('Preview only: the username was not saved.');b.disabled=true;try{const {error}=await db.rpc('set_my_leetcode_username',{p_username:username});if(error)throw error;currentMember.username=username;$('side-handle').textContent=`@${username}`;const {data,error:syncError}=await db.functions.invoke('sync',{body:{}});if(syncError)throw syncError;if(data?.error)throw new Error(data.error);await loadLivePortal();enterApp();showView('profile');showToast(data?.cooldown?'LeetCode linked; a recent sync is already recorded.':'LeetCode linked and checked.');}catch(e){showToast(e.message||'Could not save or verify your username.');}finally{b.disabled=false;}});
+  document.querySelectorAll('[data-action="change-password"]').forEach((b)=>b.onclick=async()=>{const password=$('profile-new-password')?.value||'';const confirm=$('profile-confirm-password')?.value||'';if(password.length<12)return showToast('Use at least 12 characters for your new password.');if(password!==confirm)return showToast('The new passwords do not match.');if(!db||previewMode)return showToast('Preview only: no password was changed.');b.disabled=true;try{const {error}=await db.auth.updateUser({password});if(error)throw error;$('profile-new-password').value='';$('profile-confirm-password').value='';showToast('Password updated. Use the new password next time you sign in.');}catch(e){showToast(e.message||'Could not update the password.');}finally{b.disabled=false;}});
+  document.querySelectorAll('[data-action="save-questions"]').forEach((b)=>b.onclick=async()=>{if(!db||previewMode)return showToast('Preview only: questions were not saved.');const questions=($('question-schedule')?.value||'').split(/\r?\n/).map(line=>line.trim()).filter(Boolean).map(line=>{const [day,problem,difficulty,title]=line.split(/[\t,]/).map(x=>x.trim());const slug=problem?.match(/problems\/([^/?#]+)/)?.[1]||problem;return {day,slug,difficulty,title};});if(!questions.length)return showToast('Add at least one question row.');if(questions.some(q=>!q.day||!q.slug||!q.difficulty))return showToast('Use: YYYY-MM-DD, problem slug or link, Easy/Medium/Hard.');b.disabled=true;try{const {data,error}=await db.rpc('admin_upsert_questions',{p_questions:questions});if(error)throw error;await loadLivePortal();showView('admin');showToast(`${data} question${data===1?'':'s'} saved.`);}catch(e){showToast(e.message||'Could not save the schedule.');}finally{b.disabled=false;}});
+  document.querySelectorAll('[data-action="delete-question"]').forEach((b)=>b.onclick=async()=>{if(!confirm(`Delete the scheduled question for ${b.dataset.day}? Verified solve records for that date will also be removed.`))return;if(!db||previewMode)return showToast('Preview only: no question was deleted.');b.disabled=true;try{const {error}=await db.rpc('admin_delete_question',{p_day:b.dataset.day});if(error)throw error;await loadLivePortal();showView('admin');showToast('Question and linked solve records deleted.');}catch(e){showToast(e.message||'Could not delete the question.');}finally{b.disabled=false;}});
+  document.querySelectorAll('[data-action="manual-mark"]').forEach((b)=>b.onclick=async()=>{const memberId=Number($('manual-member')?.value);const day=$('manual-day')?.value;if(!memberId||!day)return showToast('Choose a member and scheduled date.');if(!db||previewMode)return showToast('Preview only: no admin note was saved.');b.disabled=true;try{const {error}=await db.rpc('admin_mark_manual_solve',{p_member_id:memberId,p_day:day});if(error)throw error;await loadLivePortal();showView('admin');showToast('Admin note saved. Verified points and streaks are unchanged.');}catch(e){showToast(e.message||'Could not save the admin note.');}finally{b.disabled=false;}});
+  document.querySelectorAll('[data-action="save-contest"]').forEach((b)=>b.onclick=async()=>{const title=$('contest-title')?.value.trim();const local=$('contest-start')?.value;if(!title||!local)return showToast('Enter the contest name and start time.');if(!db||previewMode)return showToast('Preview only: no contest was saved.');const startsAt=new Date(local);if(Number.isNaN(startsAt.getTime()))return showToast('Enter a valid start time.');b.disabled=true;try{const {error}=await db.rpc('admin_upsert_contest_event',{p_title:title,p_starts_at:startsAt.toISOString()});if(error)throw error;await loadLivePortal();showView('admin');showToast('Contest added.');}catch(e){showToast(e.message||'Could not save the contest.');}finally{b.disabled=false;}});
+  document.querySelectorAll('[data-action="provision-members"]').forEach((b)=>b.onclick=async()=>{
+    if(!db||previewMode)return showToast('Preview only: no accounts were created.');
+    const input=$('member-file'), file=input?.files?.[0];
+    if(!file)return showToast('Choose the sanitized member CSV first.');
+    if(file.size>500_000)return showToast('CSV is too large. Choose the roster-only file.');
+    let parsed;
+    try { parsed=parseCsv(await file.text()); } catch { return showToast('Could not read that CSV file.'); }
+    if(parsed.length && /name/i.test(parsed[0][0]||'') && /(email|learner)/i.test(parsed[0][1]||'')) parsed=parsed.slice(1);
+    const rows=parsed.map((r)=>({name:r[0]||'',email:(r[1]||'').toLowerCase(),initial_password:r[2]||''}));
+    if(!rows.length)return showToast('The selected CSV has no member rows.');
+    if(rows.some(r=>!r.name||!/^\S+@\S+\.\S+$/.test(r.email)||r.initial_password.length<8))return showToast('Each CSV row needs name, learner ID email, and registration number (at least 8 characters).');
+    if(rows.length>115)return showToast('Import at most 115 rows in one pass (114 roster members plus one demo account).');
+    if(new Set(rows.map(r=>r.email)).size!==rows.length)return showToast('The CSV contains duplicate email addresses. Remove duplicates before importing.');
+    const status=$('member-import-status');b.disabled=true;let created=0,skipped=0,failed=[];
+    try {
+      for(let i=0;i<rows.length;i+=20){
+        status.textContent=`Creating accounts ${Math.min(i+20,rows.length)} of ${rows.length}…`;
+        const {data,error}=await db.functions.invoke('provision-members',{body:{members:rows.slice(i,i+20)}});
+        if(error)throw error;
+        created+=data?.created||0;skipped+=data?.skipped||0;failed.push(...(data?.failures||[]));
+      }
+      status.textContent=`Done: ${created} created, ${skipped} already provisioned, ${failed.length} need review.${failed.length?' '+failed.map(f=>`${f.email}: ${f.reason}`).join('; '):''}`;
+      input.value='';showToast(`Account import finished: ${created} created, ${skipped} skipped, ${failed.length} need review.`);
+    } catch(e) {
+      status.textContent='Import stopped. No passwords are shown here. Check the Edge Function response, then retry only rows that were not created.';
+      showToast(e.message||'Account import failed.');
+    } finally { b.disabled=false; }
+  });
+  document.querySelectorAll('[data-action="password-help"]').forEach((b)=>b.onclick=()=>showToast('Contact the TDA admin to reset your member password.'));
+  document.querySelectorAll('[data-action="admin-placeholder"]').forEach((b)=>b.onclick=()=>showToast('This admin action will be wired during the database phase.'));
+}
+
+document.querySelectorAll('[data-toggle-password]').forEach((b)=>b.addEventListener('click',()=>{const field=$(b.dataset.togglePassword);field.type=field.type==='password'?'text':'password';b.setAttribute('aria-label',field.type==='password'?'Show password':'Hide password');}));
+$('login-form').addEventListener('submit', signIn);
+$('password-form').addEventListener('submit', changeInitialPassword);
+$('preview-button').addEventListener('click',samplePreview);
+$('logout-button').addEventListener('click',async()=>{if(db&&!previewMode) await db.auth.signOut();currentMember=null;portalData=null;setScreen('auth');$('login-form').reset();});
+$('top-avatar').addEventListener('click',()=>showView('profile'));
+$('mobile-menu').addEventListener('click',()=>showToast('Use the navigation bar at the bottom of the screen.'));
+
+window.TDA_APP_READY = Boolean(db);
+if (db) {
+  $('login-fallback')?.classList.add('hidden');
+  $('login-email').disabled = false;
+  $('login-password').disabled = false;
+  $('login-form').querySelector('button[type="submit"]').disabled = false;
+} else if ($('login-fallback')) {
+  $('login-fallback').textContent = 'Sign-in is unavailable because the Supabase client or config.js did not load. The details were not sent.';
+}
+
+if (previewMode) samplePreview();
+else if (db) {
+  $('auth-screen').classList.add('hidden');
+  db.auth.getSession().then(async({data,error})=>{
+    if(error) throw error;
+    if(!data.session){$('auth-screen').classList.remove('hidden');return;}
+    const {data:member,error:memberError}=await db.rpc('get_my_account_status');
+    if(memberError||!member) throw memberError||new Error('This signed-in account is not linked to a member profile.');
+    currentMember=member;
+    if(member.must_change_password){setScreen('password');return;}
+    await loadLivePortal();enterApp();
+  }).catch((error)=>{
+    $('auth-screen').classList.remove('hidden');
+    setMessage('login-message',`Your session is saved, but the member dashboard could not load: ${error.message||'unknown error'}. Refresh to retry or sign out and try again.`);
+  });
+}

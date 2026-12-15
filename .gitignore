@@ -1,0 +1,9 @@
+# Member roster contains registration numbers used only for initial passwords.
+mancomm_members*.csv
+
+# Never commit deployment secrets or local credentials.
+.env
+.env.*
+!.env.example
+.vercel/
+supabase/.temp/
