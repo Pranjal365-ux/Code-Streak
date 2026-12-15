@@ -1,6 +1,12 @@
 import { createClient } from "npm:@supabase/supabase-js@2";
 
 const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-secret",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const json = (body: unknown, status = 200) => Response.json(body, { status, headers: CORS_HEADERS });
 const FROM = "2026-12-01";
 const ist = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "Asia/Kolkata" });
 const Q = `query($u:String!){matchedUser(username:$u){username}
@@ -8,15 +14,16 @@ const Q = `query($u:String!){matchedUser(username:$u){username}
  userContestRankingHistory(username:$u){attended problemsSolved ranking contest{title startTime}}}`;
 
 Deno.serve(async (req) => {
-  if (req.method !== "POST") return new Response("method not allowed", { status: 405 });
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
+  if (req.method !== "POST") return new Response("method not allowed", { status: 405, headers: CORS_HEADERS });
   const secret = Deno.env.get("CRON_SECRET");
   const cronRequest = Boolean(secret && req.headers.get("x-secret") === secret);
   let authUserId: string | null = null;
   if (!cronRequest) {
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
-    if (!token) return Response.json({ error: "authentication_required" }, { status: 401 });
+    if (!token) return json({ error: "authentication_required" }, 401);
     const { data: authData, error: authError } = await db.auth.getUser(token);
-    if (authError || !authData.user) return Response.json({ error: "invalid_session" }, { status: 401 });
+    if (authError || !authData.user) return json({ error: "invalid_session" }, 401);
     authUserId = authData.user.id;
   }
 
@@ -26,8 +33,8 @@ Deno.serve(async (req) => {
     ? await memberQuery.eq("auth_user_id", authUserId).limit(1)
     : await memberQuery.order("synced_at", { nullsFirst: true }).limit(20);
   const { data: questions, error: questionError } = await db.from("questions").select("day,slug");
-  if (error || questionError) return Response.json({ error: (error || questionError)!.message }, { status: 500 });
-  if (authUserId && !(members ?? []).length) return Response.json({ error: "link_a_leetcode_username_first" }, { status: 400 });
+  if (error || questionError) return json({ error: (error || questionError)!.message }, 500);
+  if (authUserId && !(members ?? []).length) return json({ error: "link_a_leetcode_username_first" }, 400);
 
   let ok = 0;
   let failed = 0;
@@ -96,5 +103,5 @@ Deno.serve(async (req) => {
     await db.from("members").update({ synced_at: new Date().toISOString(), sync_error: syncError }).eq("id", member.id);
     await new Promise((resolve) => setTimeout(resolve, 400));
   }
-  return Response.json({ checked: (members ?? []).length, ok, failed });
+  return json({ checked: (members ?? []).length, ok, failed });
 });
