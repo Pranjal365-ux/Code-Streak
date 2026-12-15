@@ -47,6 +47,8 @@
     .link-required strong{font-family:'Space Grotesk';font-size:1rem}
     .link-required span{color:#d5c8e4;font-size:.86rem}
     .link-required-box{border-color:#9870d4;background:linear-gradient(135deg,#302044,#21182d)}
+    .member-remove-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 2px;border-bottom:1px solid #302342}.member-remove-row:last-child{border-bottom:0}.member-remove-row p{margin:3px 0 0;color:var(--muted);font-size:.74rem}
+    @media(max-width:760px){.mobile-nav.admin-mode{grid-template-columns:1fr}.member-remove-row{padding:12px 0}}
     :focus-visible{outline:2px solid #b992ff;outline-offset:3px}
   </style>
 </head>
@@ -95,7 +97,7 @@
       <header class="topbar"><div class="top-context"><button id="mobile-menu" class="icon-button mobile-menu" aria-label="Open navigation">☰</button><div><div class="eyebrow">TDA · Daily practice</div><div class="top-date" id="today-label">Today</div></div></div><div class="top-actions"><span class="streak-chip"><span class="streak-spark">✦</span><span id="top-streak">0 day streak</span></span><button id="top-avatar" class="avatar" aria-label="Open profile">M</button></div></header>
       <main id="view" class="content" tabindex="-1"></main>
     </div>
-    <nav class="mobile-nav" aria-label="Mobile navigation"><button class="nav-btn active" data-view="dashboard"><span class="nav-icon">⌂</span>Home</button><button class="nav-btn" data-view="questions"><span class="nav-icon">▤</span>Questions</button><button class="nav-btn" data-view="progress"><span class="nav-icon">▦</span>Progress</button><button class="nav-btn" data-view="leaderboard"><span class="nav-icon">♙</span>Ranks</button><button class="nav-btn" data-view="contests"><span class="nav-icon">♜</span>Contests</button></nav>
+    <nav class="mobile-nav" aria-label="Mobile navigation"><button class="nav-btn active" data-view="dashboard"><span class="nav-icon">⌂</span>Home</button><button class="nav-btn" data-view="questions"><span class="nav-icon">▤</span>Questions</button><button class="nav-btn" data-view="progress"><span class="nav-icon">▦</span>Progress</button><button class="nav-btn" data-view="leaderboard"><span class="nav-icon">♙</span>Ranks</button><button class="nav-btn" data-view="contests"><span class="nav-icon">♜</span>Contests</button><button class="nav-btn hidden" data-view="admin"><span class="nav-icon">⚙</span>Admin tools</button></nav>
   </div>
   <div id="toast" class="toast hidden" role="status" aria-live="polite"></div>
 
