@@ -1,7 +1,4 @@
-/* TDA Code Streak member portal.
- * The ?preview=1 route intentionally uses sample data only; it never authenticates.
- * Live member and leaderboard data will be connected to the reviewed database contract.
- */
+/* TDA Code Streak member portal. */
 // Remove accidentally pasted credentials/tokens from the address bar and current history entry.
 {
   const currentUrl = new URL(window.location.href);
@@ -11,7 +8,7 @@
   }
 }
 const $ = (id) => document.getElementById(id);
-const previewMode = new URLSearchParams(location.search).get('preview') === '1';
+const previewMode = false;
 const configReady = typeof SUPABASE_URL === 'string' && /^https:\/\/.+\.supabase\.co$/.test(SUPABASE_URL)
   && typeof SUPABASE_ANON_KEY === 'string' && SUPABASE_ANON_KEY.length > 20 && !SUPABASE_ANON_KEY.includes('PASTE');
 const db = configReady && window.supabase ? window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY, { auth: { persistSession: true, autoRefreshToken: true, detectSessionInUrl: false, storage: window.localStorage } }) : null;
@@ -23,33 +20,6 @@ let portalData = null;
 let boardPeriod = 'week';
 let questionFilter = 'all';
 let toastTimer = null;
-
-const sampleData = {
-  member: { name: 'Demo Member', username: 'demo_profile', role: 'member', streak: 6, solved: 18, points: 360, contestSolved: 4 },
-  today: { day: istDate(), title: 'Two Sum', slug: 'two-sum', difficulty: 'Easy', points: 10, note: 'Return the indices of the two numbers that add up to the target.' },
-  questions: [
-    { day: istDate(), title: 'Two Sum', slug: 'two-sum', difficulty: 'Easy', points: 10, solved: true },
-    { day: addDays(istDate(), -1), title: 'Valid Parentheses', slug: 'valid-parentheses', difficulty: 'Easy', points: 10, solved: true },
-    { day: addDays(istDate(), -2), title: 'Longest Substring Without Repeating Characters', slug: 'longest-substring-without-repeating-characters', difficulty: 'Medium', points: 20, solved: true },
-    { day: addDays(istDate(), -3), title: 'Merge Intervals', slug: 'merge-intervals', difficulty: 'Medium', points: 20, solved: true },
-    { day: addDays(istDate(), -4), title: 'Binary Tree Maximum Path Sum', slug: 'binary-tree-maximum-path-sum', difficulty: 'Hard', points: 30, solved: true },
-    { day: addDays(istDate(), -5), title: 'Best Time to Buy and Sell Stock', slug: 'best-time-to-buy-and-sell-stock', difficulty: 'Easy', points: 10, solved: true },
-    { day: addDays(istDate(), -6), title: 'Product of Array Except Self', slug: 'product-of-array-except-self', difficulty: 'Medium', points: 20, solved: false },
-    { day: addDays(istDate(), -7), title: 'Climbing Stairs', slug: 'climbing-stairs', difficulty: 'Easy', points: 10, solved: true },
-  ],
-  leaderboard: [
-    { name: 'Member A', streak: 12, solved: 22, contest: 5, points: 510 },
-    { name: 'Member B', streak: 9, solved: 20, contest: 4, points: 440 },
-    { name: 'Demo Member', streak: 6, solved: 18, contest: 4, points: 360, isMe: true },
-    { name: 'Member C', streak: 5, solved: 16, contest: 2, points: 300 },
-    { name: 'Member D', streak: 3, solved: 13, contest: 3, points: 270 },
-  ],
-  contests: [
-    { title: 'Weekly Contest 482', day: '2026-12-20', time: '8:00 AM IST', type: 'LeetCode Weekly', solved: 0, rank: null, status: 'upcoming' },
-    { title: 'Weekly Contest 481', day: '2026-12-13', time: '8:00 AM IST', type: 'LeetCode Weekly', solved: 2, rank: 1843, status: 'completed' },
-    { title: 'Weekly Contest 480', day: '2026-12-06', time: '8:00 AM IST', type: 'LeetCode Weekly', solved: 2, rank: 2451, status: 'completed' },
-  ]
-};
 
 function istDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
@@ -83,17 +53,10 @@ function setScreen(screen) {
   $('app').classList.toggle('hidden', screen !== 'app');
 }
 
-function samplePreview() {
-  currentMember = sampleData.member;
-  portalData = sampleData;
-  $('preview-banner').classList.remove('hidden');
-  enterApp();
-}
-
 async function signIn(event) {
   event.preventDefault();
   setMessage('login-message', '');
-  if (!db) { setMessage('login-message', 'Live sign-in is not connected yet. Use Preview to review the interface.'); return; }
+  if (!db) { setMessage('login-message', 'Live sign-in is not connected yet. Contact the TDA admin.'); return; }
   const email = $('login-email').value.trim().toLowerCase();
   const password = $('login-password').value;
   const button = $('login-form').querySelector('button[type="submit"]');
@@ -168,11 +131,11 @@ function showView(name) {
   bindViewActions();
 }
 
-function memberData() { return portalData?.member || currentMember || (previewMode ? sampleData.member : { name: 'Member', streak: 0, solved: 0, points: 0, contestSolved: 0 }); }
-function questionsData() { return portalData?.questions || (previewMode ? sampleData.questions : []); }
-function todayQuestion() { return portalData?.today || (previewMode ? sampleData.today : null); }
-function boardData() { return portalData?.leaderboards?.[boardPeriod] || portalData?.leaderboard || (previewMode ? sampleData.leaderboard : []); }
-function contestData() { return portalData?.contests || (previewMode ? sampleData.contests : []); }
+function memberData() { return portalData?.member || currentMember || { name: 'Member', streak: 0, solved: 0, points: 0, contestSolved: 0 }; }
+function questionsData() { return portalData?.questions || []; }
+function todayQuestion() { return portalData?.today || null; }
+function boardData() { return portalData?.leaderboards?.[boardPeriod] || portalData?.leaderboard || []; }
+function contestData() { return portalData?.contests || []; }
 
 function renderHeader(title, sub, action = '') {
   return `<div class="page-heading"><div><div class="eyebrow">TDA Code Streak</div><h1>${title}</h1><p>${sub}</p></div>${action ? `<div class="heading-actions">${action}</div>` : ''}</div>`;
@@ -313,7 +276,6 @@ function bindViewActions() {
 document.querySelectorAll('[data-toggle-password]').forEach((b)=>b.addEventListener('click',()=>{const field=$(b.dataset.togglePassword);field.type=field.type==='password'?'text':'password';b.setAttribute('aria-label',field.type==='password'?'Show password':'Hide password');}));
 $('login-form').addEventListener('submit', signIn);
 $('password-form').addEventListener('submit', changeInitialPassword);
-$('preview-button').addEventListener('click',samplePreview);
 $('logout-button').addEventListener('click',async()=>{if(db&&!previewMode) await db.auth.signOut();currentMember=null;portalData=null;setScreen('auth');$('login-form').reset();});
 $('top-avatar').addEventListener('click',()=>showView('profile'));
 $('mobile-menu').addEventListener('click',()=>showToast('Use the navigation bar at the bottom of the screen.'));
@@ -328,8 +290,7 @@ if (db) {
   $('login-fallback').textContent = 'Sign-in is unavailable because the Supabase client or config.js did not load. The details were not sent.';
 }
 
-if (previewMode) samplePreview();
-else if (db) {
+if (db) {
   $('auth-screen').classList.add('hidden');
   db.auth.getSession().then(async({data,error})=>{
     if(error) throw error;

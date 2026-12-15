@@ -4,8 +4,6 @@
 
 The member portal front end is being rebuilt for individual member sign-in. It includes screens for sign-in, first-login password change, the daily LeetCode question, progress calendar, leaderboard, weekly contests, member profile, and admin tools.
 
-Use `?preview=1` to review the interface with clearly labeled sample data. Preview mode does not authenticate and makes no database requests.
-
 ## Deploying the website on Vercel
 
 Create a Vercel project from the GitHub repository and set **Root Directory** to `site`. Choose **Other** as the framework preset, with no build command and no output directory. `index.html`, `app.js`, `config.js`, and `logo.png` must all be included together in that directory. The Supabase URL and publishable key are already in `site/config.js`; this browser-safe key is public by design. Never put a service-role key or `CRON_SECRET` in `site/` or Vercel client-side variables.
