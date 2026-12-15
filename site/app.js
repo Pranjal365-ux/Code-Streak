@@ -209,6 +209,7 @@ function solutionActionMarkup(q) {
 }
 function todayQuestion() { return portalData?.today || null; }
 function boardData() { return portalData?.leaderboards?.[boardPeriod] || portalData?.leaderboard || []; }
+function leaderboardPoints(row) { return (Number(row.points) || 0) + (Number(row.contest) || 0) * 15; }
 function contestData() { return portalData?.contests || []; }
 
 function renderHeader(title, sub, action = '') {
@@ -226,7 +227,7 @@ function weekDots() {
   }).join('');
 }
 function miniLeaderboard() {
-  return boardData().slice(0, 4).map((m, i) => `<div class="leader-row"><span class="rank ${i===0?'gold':''}">${i+1}</span><div><div class="leader-name">${escapeHtml(m.name)}</div><div class="leader-sub">${m.streak} day streak · ${m.solved} questions</div></div><div class="leader-points">${m.points}<small class="muted"> pts</small></div></div>`).join('');
+  return boardData().slice().sort((a,b)=>leaderboardPoints(b)-leaderboardPoints(a)||b.streak-a.streak||a.name.localeCompare(b.name)).slice(0, 4).map((m, i) => `<div class="leader-row"><span class="rank ${i===0?'gold':''}">${i+1}</span><div><div class="leader-name">${escapeHtml(m.name)}</div><div class="leader-sub">${m.streak} day streak · ${m.solved} questions</div></div><div class="leader-points">${leaderboardPoints(m)}<small class="muted"> pts</small></div></div>`).join('');
 }
 function renderDashboard() {
   const m = memberData(); const q = todayQuestion(); const contestNext = contestData().find((c) => c.status === 'upcoming');
@@ -267,10 +268,10 @@ function renderProgress() {
 }
 
 function renderLeaderboard() {
-  const rows=boardData().slice().sort((a,b)=>b.points-a.points||b.streak-a.streak||a.name.localeCompare(b.name));
+  const rows=boardData().slice().sort((a,b)=>leaderboardPoints(b)-leaderboardPoints(a)||b.streak-a.streak||a.name.localeCompare(b.name));
   const filtered=rows.filter((r)=>!$('leader-search')||r.name.toLowerCase().includes($('leader-search').value.toLowerCase()));
   return `${renderHeader('Leaderboard', 'Friendly competition, verified daily progress, and weekly contest points.')}
-    <section class="panel"><div class="panel-head"><div><h2>ManComm challenge</h2><small class="muted">Names and scores are visible to signed-in members.</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}${i===0?' ✦':''}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right">${r.streak}</td><td class="right">${r.solved}</td><td class="right">${r.contest}</td><td class="right"><strong>${r.points}</strong></td></tr>`).join('')}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Ranks update after verified syncs</span></div></section>`;
+    <section class="panel"><div class="panel-head"><div><h2>ManComm challenge</h2><small class="muted">Names and scores are visible to signed-in members.</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}${i===0?' ✦':''}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right">${r.streak}</td><td class="right">${r.solved}</td><td class="right">${r.contest}</td><td class="right"><strong>${leaderboardPoints(r)}</strong></td></tr>`).join('')}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Total = daily + contest points · ranks update after verified syncs</span></div></section>`;
 }
 
 function renderContests() {
