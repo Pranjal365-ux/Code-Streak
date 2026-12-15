@@ -145,7 +145,7 @@ function enterApp() {
   else if (!currentMember?.username) currentView = 'profile';
   document.querySelectorAll('[data-view]').forEach((button) => {
     const view = button.dataset.view;
-    button.classList.toggle('hidden', isAdmin ? !['dashboard','leaderboard','admin','profile'].includes(view) : view === 'admin');
+    button.classList.toggle('hidden', isAdmin ? !['dashboard','leaderboard','admin','admin-users','profile'].includes(view) : ['admin','admin-users'].includes(view));
   });
   document.querySelector('.mobile-nav')?.classList.toggle('admin-mode', isAdmin);
   showView(currentView);
@@ -156,7 +156,7 @@ function navMarkup(active) {
 }
 function showView(name) {
   const isAdmin = currentMember?.role === 'admin';
-  if (isAdmin && !['dashboard','leaderboard','admin','profile'].includes(name)) {
+  if (isAdmin && !['dashboard','leaderboard','admin','admin-users','profile'].includes(name)) {
     name = 'admin';
     showToast('This section is not available to admin accounts.');
   }
@@ -164,10 +164,10 @@ function showView(name) {
     name = 'profile';
     showToast('Add and verify your LeetCode profile to unlock the portal.');
   }
-  if (name === 'admin' && currentMember?.role !== 'admin') name = 'dashboard';
+  if (['admin','admin-users'].includes(name) && currentMember?.role !== 'admin') name = 'dashboard';
   currentView = name; navMarkup(name);
   const root = $('view');
-  const renderers = { dashboard: renderDashboard, questions: renderQuestions, progress: renderProgress, leaderboard: renderLeaderboard, contests: renderContests, profile: renderProfile, admin: renderAdmin };
+  const renderers = { dashboard: renderDashboard, questions: renderQuestions, progress: renderProgress, leaderboard: renderLeaderboard, contests: renderContests, profile: renderProfile, admin: renderAdmin, 'admin-users': renderAdminUsers };
   root.innerHTML = (renderers[name] || renderDashboard)();
   root.focus({ preventScroll: true });
   bindViewActions();
@@ -264,16 +264,25 @@ function renderAdmin() {
   const errors = portalData?.syncErrors || [];
   const scheduled = questionsData().slice().sort((a,b)=>a.day.localeCompare(b.day));
   const scheduledContests = (portalData?.contestEvents || []).map(event=>({title:event.title,day:event.starts_at?istDate(new Date(event.starts_at)):'Date unavailable',type:event.event_type})).sort((a,b)=>a.day.localeCompare(b.day));
-  return `${renderHeader('Admin tools','Manage the daily challenge and member account setup.')}
+  return `${renderHeader('Admin tools','Manage daily questions, contests, and verification.')}
     <section class="grid two-col">
       <article class="panel"><div class="panel-head"><h2>Question schedule</h2><span class="pill">Admin only</span></div><p class="muted">Add one LeetCode problem per date. Use the official slug and difficulty.</p><textarea id="question-schedule" class="search" style="max-width:none;min-height:125px;resize:vertical" placeholder="2026-12-16,valid-parentheses,Easy\n2026-12-17,merge-intervals,Medium"></textarea><button class="btn small" data-action="save-questions">Save schedule</button></article>
       <article class="panel"><div class="panel-head"><h2>Scheduled questions</h2><span class="pill">${scheduled.length} total</span></div><div class="question-list">${scheduled.map(q=>`<div class="question-row"><div class="question-day">${niceDate(q.day)}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p>${escapeHtml(q.difficulty)} · ${escapeHtml(q.slug)}</p></div><button class="btn ghost small danger-action" data-action="delete-question" data-day="${escapeHtml(q.day)}">Delete</button></div>`).join('')||'<div class="empty-state">No scheduled questions.</div>'}</div></article>
-      <article class="panel"><div class="panel-head"><h2>Member accounts</h2><span class="pill">114 roster + demo</span></div><p class="muted">Choose a CSV with only name, learner ID email, and registration number in that order. The registration number is used as a temporary password and isn’t saved in the member table. Members must replace it before viewing the portal.</p><input id="member-file" class="search" style="max-width:none;margin:8px 0 14px" type="file" accept=".csv,text/csv" aria-label="Choose sanitized member CSV"><button class="btn secondary small" data-action="provision-members">Create member accounts</button><p id="member-import-status" class="muted" role="status" aria-live="polite" style="margin:13px 0 0">Use a sanitized CSV only. Add LeetCode usernames later in member profiles. Never include phone numbers, unrelated IDs, or send initial passwords in group chat.</p></article>
-      <article class="panel"><div class="panel-head"><h2>Remove a member</h2><span class="pill">Admin only</span></div><p class="muted">Permanently deletes a member login, profile, verified solves, and contest results. Admin accounts cannot be removed here.</p><div class="question-list">${people.filter(m=>m.role!=='admin').map(m=>`<div class="member-remove-row"><div><div class="question-title">${escapeHtml(m.name)}</div><p>${m.username?`@${escapeHtml(m.username)}`:'LeetCode not linked'} · account #${escapeHtml(m.id)}</p></div><button class="btn ghost small danger-action" data-action="delete-member" data-member-id="${escapeHtml(m.id)}" data-member-name="${escapeHtml(m.name)}">Delete</button></div>`).join('')||'<div class="empty-state">No member accounts found.</div>'}</div></article>
       <article class="panel"><div class="panel-head"><h2>Sync health</h2></div><div class="profile-detail"><span class="muted">Schedule</span><strong>Every 5 minutes · up to 20 members</strong></div><p class="muted">Members without a LeetCode username are skipped until they link one.</p>${errors.length?`<ul>${errors.map(e=>`<li>${escapeHtml(e.name)} (@${escapeHtml(e.username||'unlinked')}): ${escapeHtml(e.error)}</li>`).join('')}</ul>`:'<p class="status-ok">No member sync errors reported.</p>'}</article>
       <article class="panel"><div class="panel-head"><h2>Manual admin note</h2></div><p class="muted">A note is visible on the calendar but never counts as a verified solve, streak, or points.</p><select id="manual-member" class="search" style="max-width:none;margin-bottom:10px"><option value="">Choose member</option>${people.map(m=>`<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</select><input id="manual-day" class="search" style="max-width:none;margin-bottom:10px" type="date"><button class="btn ghost small" data-action="manual-mark">Save admin note</button></article>
       <article class="panel"><div class="panel-head"><h2>Weekly contests</h2></div><p class="muted">Paste a LeetCode contest link and fetch its official title and start date. The link opens for members; their solved count syncs from LeetCode contest history after results are available.</p><div class="field"><label for="contest-url">LeetCode contest link</label><input id="contest-url" type="url" placeholder="https://leetcode.com/contest/weekly-contest-483/" required></div><button class="btn ghost small" data-action="resolve-contest">Fetch title and date</button><p id="contest-fetch-status" class="muted" role="status" aria-live="polite"></p><div class="field"><label for="contest-title">Contest title from LeetCode</label><input id="contest-title" type="text" placeholder="Paste a contest link first" maxlength="120" readonly></div><div class="field"><label for="contest-start">Start time (IST)</label><input id="contest-start" type="text" placeholder="Fetched from LeetCode" readonly><input id="contest-start-iso" type="hidden"></div><button id="save-contest" class="btn small" data-action="save-contest" disabled>Add contest</button><a class="btn ghost small" style="margin-left:8px" href="https://leetcode.com/contest/" target="_blank" rel="noopener">Find contest ↗</a></article>
       <article class="panel"><div class="panel-head"><h2>Scheduled contests</h2><span class="pill">${scheduledContests.length} total</span></div><div class="question-list">${scheduledContests.map(c=>`<div class="question-row"><div class="question-day">${escapeHtml(c.day)}</div><div><div class="question-title">${escapeHtml(c.title)}</div><p>${escapeHtml(c.type||'LeetCode contest')}</p></div><button class="btn ghost small danger-action" data-action="delete-contest" data-title="${escapeHtml(c.title)}">Delete</button></div>`).join('')||'<div class="empty-state">No scheduled contests.</div>'}</div></article>
+    </section>`;
+}
+
+function renderAdminUsers() {
+  if (memberData().role !== 'admin') return `${renderHeader('Manage users','You do not have admin access.')}<div class="empty-state"><strong>Restricted area</strong>Sign in with the TDA admin account to continue.</div>`;
+  const people = portalData?.adminMembers || [];
+  const members = people.filter(m => m.role !== 'admin');
+  return `${renderHeader('Manage users','Create member accounts or remove a member account.')}
+    <section class="grid two-col">
+      <article class="panel"><div class="panel-head"><h2>Member accounts</h2><span class="pill">${members.length} members</span></div><p class="muted">Upload a CSV with only name, learner ID email, and registration number in that order. The registration number is used only as a temporary password and isn’t saved in the member table. Members must replace it before viewing the portal.</p><input id="member-file" class="search" style="max-width:none;margin:8px 0 14px" type="file" accept=".csv,text/csv" aria-label="Choose sanitized member CSV"><button class="btn secondary small" data-action="provision-members">Create member accounts</button><p id="member-import-status" class="muted" role="status" aria-live="polite" style="margin:13px 0 0">Use a sanitized CSV only. Add LeetCode usernames later in member profiles. Never include phone numbers, unrelated IDs, or send initial passwords in group chat.</p></article>
+      <article class="panel"><div class="panel-head"><h2>Remove a member</h2><span class="pill">Admin only</span></div><p class="muted">Permanently deletes a member login, profile, verified solves, and contest results. Admin accounts cannot be removed here.</p><div class="question-list">${members.map(m=>`<div class="member-remove-row"><div><div class="question-title">${escapeHtml(m.name)}</div><p>${m.username?`@${escapeHtml(m.username)}`:'LeetCode not linked'} · account #${escapeHtml(m.id)}</p></div><button class="btn ghost small danger-action" data-action="delete-member" data-member-id="${escapeHtml(m.id)}" data-member-name="${escapeHtml(m.name)}">Delete</button></div>`).join('')||'<div class="empty-state">No member accounts found.</div>'}</div></article>
     </section>`;
 }
 
