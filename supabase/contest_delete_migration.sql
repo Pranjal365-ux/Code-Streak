@@ -33,3 +33,5 @@ $$;
 
 revoke all on function public.admin_delete_contest_event(text) from public, anon;
 grant execute on function public.admin_delete_contest_event(text) to authenticated;
+
+notify pgrst, 'reload schema';
