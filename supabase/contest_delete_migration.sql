@@ -15,7 +15,13 @@ security definer
 set search_path = ''
 as $$
 begin
-  if not coalesce((select public.is_portal_admin()), false) then
+  if not (
+    coalesce((select public.is_portal_admin()), false)
+    or exists (
+      select 1 from public.admins as a
+      where lower(a.email) = lower((select auth.jwt() ->> 'email'))
+    )
+  ) then
     raise exception 'admin_required' using errcode = '42501';
   end if;
   if p_title is null or length(trim(p_title)) = 0 or length(trim(p_title)) > 120 then
