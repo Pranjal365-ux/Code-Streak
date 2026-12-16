@@ -90,7 +90,7 @@ async function currentAccessToken() {
 
 function setScreen(screen) {
   document.body.classList.toggle('member-theme', screen === 'app');
-  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', screen === 'app' ? '#0f1115' : '#110b1d');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', '#110b1d');
   $('auth-screen').classList.toggle('hidden', screen !== 'auth');
   $('password-screen').classList.toggle('hidden', screen !== 'password');
   $('app').classList.toggle('hidden', screen !== 'app');
