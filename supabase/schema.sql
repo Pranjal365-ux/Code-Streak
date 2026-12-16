@@ -24,5 +24,4 @@ do $$ declare t text; begin
 end $$;
 grant execute on function is_admin() to authenticated;
 
--- CHANGE to your admin email
-insert into admins values ('you@example.com');
+insert into admins values ('admin@TDA.com');
