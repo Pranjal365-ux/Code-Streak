@@ -50,6 +50,88 @@
     .member-remove-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 2px;border-bottom:1px solid #302342}.member-remove-row:last-child{border-bottom:0}.member-remove-row p{margin:3px 0 0;color:var(--muted);font-size:.74rem}.solution-lock-note{display:block;margin-top:8px;color:var(--muted);font-size:.76rem}.solution-dialog{width:min(900px,calc(100% - 24px));max-height:85vh;overflow:auto;padding:24px;border:1px solid #674b86;border-radius:20px;background:linear-gradient(145deg,#211632,#130d20);color:var(--text);box-shadow:0 24px 80px #0009}.solution-dialog::backdrop{background:#08050dcc;backdrop-filter:blur(5px)}.solution-dialog-head{display:flex;align-items:flex-start;justify-content:space-between;gap:16px}.solution-dialog-head h2{margin:0 0 5px;font-family:'Space Grotesk'}.solution-explanation{white-space:pre-wrap;color:var(--muted);line-height:1.6}.solution-code-block{max-height:55vh;overflow:auto;padding:18px;border:1px solid #38294b;border-radius:12px;background:#0c0812;color:#e8ddf7;font: .86rem/1.55 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre}
     @media(max-width:760px){.mobile-nav.admin-mode{grid-template-columns:repeat(5,minmax(0,1fr))}.member-remove-row{padding:12px 0}}
     :focus-visible{outline:2px solid #b992ff;outline-offset:3px}
+    /* Authenticated portal: slate surfaces, restrained borders, and amber actions. */
+    body.member-theme{--bg:#0f1115;--surface:#161920;--surface-2:#1c2029;--surface-3:#252a34;--border:#272c38;--purple:#f59e0b;--purple-2:#d97706;--pink:#fbbf24;--text:#f2f4f7;--muted:#a3aab8;--green:#61c88e;--amber:#f59e0b;--red:#fb7185;--shadow:0 18px 50px #0005;background:#0f1115;color:var(--text)}
+    body.member-theme .sidebar{background:#111318;border-color:#272c38}
+    body.member-theme .topbar{background:#0f1115ed;border-color:#272c38}
+    body.member-theme .side-label{color:#8f98a8}
+    body.member-theme .nav-btn{color:#c1c7d0}
+    body.member-theme .nav-btn:hover,body.member-theme .icon-button:hover{background:#1c2029;color:#fff}
+    body.member-theme .nav-btn.active{background:#242832;border-color:#343b48;color:#fff}
+    body.member-theme .nav-icon{color:#c1c7d0}
+    body.member-theme .sidebar-tip{background:#161920;border-color:#272c38}
+    body.member-theme .avatar{background:#2b3039;color:#f4f5f7;border:1px solid #3a414d}
+    body.member-theme .streak-chip{background:#2b2114;border-color:#6c4a19;color:#ffd08a}
+    body.member-theme .stat-card,body.member-theme .panel,body.member-theme .daily-card,body.member-theme .question-row,body.member-theme .contest-card,body.member-theme .admin-box,body.member-theme .mini-contest{background:#161920;border-color:#272c38;border-radius:14px;box-shadow:none}
+    body.member-theme .stat-card:hover,body.member-theme .panel:hover,body.member-theme .question-row:hover,body.member-theme .contest-card:hover{border-color:#3a414d;box-shadow:0 8px 22px #0003;transform:none}
+    body.member-theme .daily-card:after{display:none}
+    body.member-theme .daily-card h2{font-size:1.55rem}
+    body.member-theme .daily-card p,body.member-theme .daily-meta,body.member-theme .progress-strip{color:#c2c8d2}
+    body.member-theme .progress-strip{border-color:#303641}
+    body.member-theme .progress-track{background:#272c38}
+    body.member-theme .progress-track span{background:#57be83}
+    body.member-theme .btn:not(.ghost):not(.secondary){background:#d97706;border-color:#d97706;color:#111318;box-shadow:none}
+    body.member-theme .btn:not(.ghost):not(.secondary):hover{background:#f59e0b;border-color:#f59e0b;color:#111318}
+    body.member-theme .btn.secondary{background:#1c2029;border-color:#343b48;color:#f2f4f7;box-shadow:none}
+    body.member-theme .btn.ghost{background:transparent;border-color:#3a414d;color:#e6e9ee;box-shadow:none}
+    body.member-theme .btn.ghost:hover{background:#1c2029;border-color:#5b6472}
+    body.member-theme .text-link,body.member-theme a.text-link{color:#f5b44b}
+    body.member-theme .text-link:hover{text-decoration:underline;text-underline-offset:3px}
+    body.member-theme .tab{border-color:#343b48;color:#bdc4ce;background:transparent}
+    body.member-theme .tab.active{background:#2a241b;border-color:#95601e;color:#ffd08a}
+    body.member-theme .field{margin:15px 0}
+    body.member-theme .field input,body.member-theme .field select,body.member-theme .field textarea,body.member-theme .search{height:44px;max-width:100%;padding:10px 12px;background:#111318;border:1px solid #343b48;border-radius:9px;color:#f2f4f7;outline:none}
+    body.member-theme textarea.search,body.member-theme .field textarea{height:auto;min-height:110px;line-height:1.5}
+    body.member-theme .field input:focus,body.member-theme .field select:focus,body.member-theme .field textarea:focus,body.member-theme .search:focus{border-color:#d97706;box-shadow:0 0 0 3px #d9770628}
+    body.member-theme input::placeholder,body.member-theme textarea::placeholder{color:#7d8796}
+    body.member-theme .field-help,body.member-theme .form-status{display:block;color:var(--muted);font-size:.78rem;line-height:1.5;margin-top:8px}
+    body.member-theme .form-status{padding:10px 12px;border-left:2px solid #3a414d;background:#1c2029}
+    body.member-theme .field label{color:#e2e6ec;margin-bottom:6px}
+    body.member-theme .profile-grid{align-items:start}
+    body.member-theme .profile-card{text-align:left;padding:22px}
+    body.member-theme .profile-card .avatar{margin:0 0 14px}
+    body.member-theme .profile-detail{border-color:#272c38}
+    body.member-theme .link-required,body.member-theme .link-required-box{background:#1c2029;border-color:#81591f;color:#f2f4f7}
+    body.member-theme .link-required span{color:#c1c7d0}
+    body.member-theme .pill{border-radius:7px;background:#1c2029;border-color:#343b48;color:#c8ced7;padding:4px 8px}
+    body.member-theme .contest-datebox{background:#1c2029;border-color:#3a414d;border-radius:10px}
+    body.member-theme .contest-countdown{display:block;margin-top:8px;color:#bbc3ce;font: .78rem/1.4 ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums}
+    body.member-theme .contest-countdown[data-state="live"]{color:#ffd08a;font-weight:700}
+    body.member-theme .contest-countdown[data-state="upcoming"]{color:#cbd2dc}
+    body.member-theme .contest-countdown[data-state="ended"]{color:#8992a0}
+    body.member-theme .question-day,body.member-theme .contest-datebox,body.member-theme .mono,body.member-theme #side-handle,body.member-theme .tabular-nums{font-family:ui-monospace,SFMono-Regular,Consolas,monospace;font-variant-numeric:tabular-nums}
+    body.member-theme .table-wrap{border:0;border-radius:10px;background:#161920}
+    body.member-theme .data-table{min-width:680px}
+    body.member-theme .data-table th,body.member-theme .data-table td{border-bottom:1px solid #272c38;padding:12px 14px}
+    body.member-theme .data-table th{background:#1c2029;color:#aeb6c2}
+    body.member-theme .data-table td{color:#e3e6eb}
+    body.member-theme .data-table tbody tr:hover{background:#1c2029}
+    body.member-theme .data-table .right{text-align:right;font-variant-numeric:tabular-nums}
+    body.member-theme .data-table .danger-action{color:#fda4af}
+    body.member-theme .leader-row{border-color:#272c38}
+    body.member-theme .rank{background:#252a34;color:#e2e6ec}
+    body.member-theme .rank.gold{background:#352719;color:#ffd08a}
+    body.member-theme .calendar-day{background:#161920;border-color:#272c38;color:#d5d9e0}
+    body.member-theme .calendar-day.blank{background:transparent;border-color:transparent}
+    body.member-theme .calendar-day.manual{border-color:#f59e0b;color:#ffd08a}
+    body.member-theme .calendar-day.missed{color:#707987}
+    body.member-theme .calendar-day.today{outline-color:#f59e0b}
+    body.member-theme .day-dot i{border-color:#343b48}
+    body.member-theme .day-dot.today i{outline-color:#f59e0b}
+    body.member-theme .question-list,body.member-theme .contest-list{gap:9px}
+    body.member-theme .question-row{padding:13px 15px}
+    body.member-theme .empty-state{padding:22px 16px;border:1px solid #303641;border-radius:11px;background:#161920;text-align:left;color:#aeb6c2}
+    body.member-theme .empty-state strong{color:#f2f4f7}
+    body.member-theme .compact-empty{padding:10px;border:0;background:transparent}
+    body.member-theme .solution-lock-note{color:#aeb6c2}
+    body.member-theme .toast{background:#1c2029;border-color:#3a414d;box-shadow:0 12px 34px #0007}
+    body.member-theme .solution-dialog{background:#161920;border-color:#3a414d;border-radius:14px;box-shadow:0 22px 70px #000b}
+    body.member-theme .solution-dialog::backdrop{background:#080a0dcc;backdrop-filter:blur(3px)}
+    body.member-theme .solution-code-block{background:#111318;border-color:#303641;color:#e5e9ef}
+    body.member-theme :focus-visible{outline-color:#f59e0b}
+    body.member-theme .mobile-nav{background:#111318f5;border-color:#272c38}
+    body.member-theme .mobile-nav .nav-btn.active{background:#242832}
+    @media(max-width:760px){body.member-theme .panel-head{align-items:flex-start;flex-direction:column}body.member-theme .panel-head .heading-actions{width:100%}body.member-theme .panel-head .heading-actions .btn{flex:1}body.member-theme .contest-card{align-items:start}body.member-theme .contest-detail{min-width:0}body.member-theme .contest-result{font-variant-numeric:tabular-nums}body.member-theme .profile-detail{align-items:flex-start}body.member-theme .profile-detail strong{text-align:right;overflow-wrap:anywhere}}
   </style>
 </head>
 <body>
@@ -91,10 +173,10 @@
       </nav>
       <div class="side-label">Account</div>
       <nav class="nav"><button class="nav-btn" data-view="profile"><span class="nav-icon">◉</span>My profile</button><button id="admin-nav" class="nav-btn hidden" data-view="admin"><span class="nav-icon">⚙</span>Admin tools</button><button id="admin-users-nav" class="nav-btn hidden" data-view="admin-users"><span class="nav-icon">♙</span>Manage users</button></nav>
-      <div class="sidebar-bottom"><div class="sidebar-tip"><span>✦</span><strong>Small steps add up.</strong><p>Today’s solve is tomorrow’s confidence.</p></div><div class="side-user"><div id="side-avatar" class="avatar">M</div><div class="user-meta"><strong id="side-name">Member</strong><span id="side-handle">LeetCode not linked</span></div><button id="logout-button" class="icon-button" aria-label="Sign out" title="Sign out">⇥</button></div></div>
+      <div class="sidebar-bottom"><div class="sidebar-tip"><strong>Progress sync</strong><p>Daily solves and contest results refresh from LeetCode.</p></div><div class="side-user"><div id="side-avatar" class="avatar">M</div><div class="user-meta"><strong id="side-name">Member</strong><span id="side-handle">LeetCode not linked</span></div><button id="logout-button" class="icon-button" aria-label="Sign out" title="Sign out">Sign out</button></div></div>
     </aside>
     <div class="main-col">
-      <header class="topbar"><div class="top-context"><button id="mobile-menu" class="icon-button mobile-menu" aria-label="Open navigation">☰</button><div><div class="eyebrow">TDA · Daily practice</div><div class="top-date" id="today-label">Today</div></div></div><div class="top-actions"><span class="streak-chip"><span class="streak-spark">✦</span><span id="top-streak">0 day streak</span></span><button id="top-avatar" class="avatar" aria-label="Open profile">M</button></div></header>
+      <header class="topbar"><div class="top-context"><button id="mobile-menu" class="icon-button mobile-menu" aria-label="Open navigation">Menu</button><div><div class="eyebrow">TDA · Daily practice</div><div class="top-date" id="today-label">Today</div></div></div><div class="top-actions"><span class="streak-chip"><span id="top-streak">0 day streak</span></span><button id="top-avatar" class="avatar" aria-label="Open profile">M</button></div></header>
       <main id="view" class="content" tabindex="-1"></main>
     </div>
     <nav class="mobile-nav" aria-label="Mobile navigation"><button class="nav-btn active" data-view="dashboard"><span class="nav-icon">⌂</span>Home</button><button class="nav-btn" data-view="questions"><span class="nav-icon">▤</span>Questions</button><button class="nav-btn" data-view="progress"><span class="nav-icon">▦</span>Progress</button><button class="nav-btn" data-view="leaderboard"><span class="nav-icon">♙</span>Ranks</button><button class="nav-btn" data-view="contests"><span class="nav-icon">♜</span>Contests</button><button class="nav-btn hidden" data-view="admin"><span class="nav-icon">⚙</span>Admin tools</button><button class="nav-btn hidden" data-view="admin-users"><span class="nav-icon">♙</span>Manage users</button></nav>

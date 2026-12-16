@@ -21,6 +21,8 @@ let boardPeriod = 'week';
 let questionFilter = 'all';
 let toastTimer = null;
 let solutionVersions = [];
+let contestCountdownTimer = null;
+let manageUserSearch = '';
 
 function istDate(date = new Date()) {
   const parts = new Intl.DateTimeFormat('en-CA', { timeZone: IST, year: 'numeric', month: '2-digit', day: '2-digit' }).formatToParts(date);
@@ -87,6 +89,8 @@ async function currentAccessToken() {
 }
 
 function setScreen(screen) {
+  document.body.classList.toggle('member-theme', screen === 'app');
+  document.querySelector('meta[name="theme-color"]')?.setAttribute('content', screen === 'app' ? '#0f1115' : '#110b1d');
   $('auth-screen').classList.toggle('hidden', screen !== 'auth');
   $('password-screen').classList.toggle('hidden', screen !== 'password');
   $('app').classList.toggle('hidden', screen !== 'app');
@@ -140,6 +144,8 @@ async function loadLivePortal() {
   if (!db) throw new Error('Database is not configured.');
   const { data, error } = await db.rpc('get_member_portal');
   if (error) throw new Error('Your account is signed in, but the member dashboard is not connected yet. Contact the TDA admin.');
+  const { data: contestTotals, error: totalsError } = await db.rpc('get_leaderboard_contest_totals');
+  if (totalsError) console.warn('Contest totals are not available for the leaderboard yet:', totalsError.message);
   portalData = data;
   const { data: contestEvents } = await db.from('contest_events').select('title,url,starts_at,event_type');
   const rows = Array.isArray(data?.contests) ? data.contests : [];
@@ -147,10 +153,12 @@ async function loadLivePortal() {
   const events = (contestEvents || []).map((event) => {
     const prior = rowsByTitle.get(event.title) || {};
     const starts = event.starts_at ? new Date(event.starts_at) : null;
-    return { ...prior, title: event.title, day: prior.day || (starts ? istDate(starts) : ''), type: prior.type || event.event_type || 'LeetCode contest', time: prior.time || (starts ? new Intl.DateTimeFormat('en-IN',{hour:'numeric',minute:'2-digit',timeZone:IST}).format(starts)+' IST' : ''), status: prior.status || (starts && istDate(starts) >= istDate() ? 'upcoming' : 'completed'), url: event.url || prior.url };
+    const end = starts ? starts.getTime() + 90 * 60 * 1000 : 0;
+    const timingStatus = !starts ? 'unknown' : Date.now() < starts.getTime() ? 'upcoming' : Date.now() < end ? 'live' : 'completed';
+    return { ...prior, title: event.title, day: prior.day || (starts ? istDate(starts) : ''), starts_at: event.starts_at, type: prior.type || event.event_type || 'LeetCode contest', time: prior.time || (starts ? new Intl.DateTimeFormat('en-IN',{hour:'numeric',minute:'2-digit',timeZone:IST}).format(starts)+' IST' : ''), status: timingStatus, url: event.url || prior.url };
   });
   const eventTitles = new Set(events.map((contest) => contest.title));
-  portalData = { ...data, contestEvents: contestEvents || [], contests: [...events, ...rows.filter((contest) => !eventTitles.has(contest.title))] };
+  portalData = { ...data, leaderboardContestTotals: contestTotals || [], contestEvents: contestEvents || [], contests: [...events, ...rows.filter((contest) => !eventTitles.has(contest.title))] };
   currentMember = { ...currentMember, ...(data?.member || {}) };
 }
 
@@ -181,6 +189,7 @@ function navMarkup(active) {
   document.querySelectorAll('[data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === active));
 }
 function showView(name) {
+  if (contestCountdownTimer) { clearInterval(contestCountdownTimer); contestCountdownTimer = null; }
   const isAdmin = currentMember?.role === 'admin';
   if (isAdmin && !['dashboard','leaderboard','admin','admin-users','profile'].includes(name)) {
     name = 'admin';
@@ -197,6 +206,10 @@ function showView(name) {
   root.innerHTML = (renderers[name] || renderDashboard)();
   root.focus({ preventScroll: true });
   bindViewActions();
+  if (name === 'contests') {
+    updateContestCountdowns();
+    contestCountdownTimer = setInterval(updateContestCountdowns, 1000);
+  }
 }
 
 function memberData() { return portalData?.member || currentMember || { name: 'Member', streak: 0, solved: 0, points: 0, contestSolved: 0 }; }
@@ -211,15 +224,58 @@ function todayQuestion() { return portalData?.today || null; }
 function boardData() { return portalData?.leaderboards?.[boardPeriod] || portalData?.leaderboard || []; }
 function leaderboardContestProblems(row) {
   const reported = Number(row.contest ?? row.contestSolved ?? row.contest_solved ?? row.contest_problems) || 0;
-  return row.isMe ? Math.max(reported, Number(memberData().contestSolved) || 0) : reported;
+  const normalizedName = String(row.name || '').trim().toLocaleLowerCase();
+  const aggregate = (portalData?.leaderboardContestTotals || []).find((item) => String(item.member_name || '').trim().toLocaleLowerCase() === normalizedName);
+  const sharedCount = Number(aggregate?.contest_problems ?? aggregate?.all_problems) || 0;
+  const ownFallback = row.isMe && !portalData?.leaderboardContestTotals?.length ? Number(memberData().contestSolved) || 0 : 0;
+  return Math.max(reported, sharedCount, ownFallback);
 }
 function leaderboardPoints(row) { return (Number(row.points) || 0) + leaderboardContestProblems(row) * 15; }
 function contestData() { return portalData?.contests || []; }
+function contestTiming(contest) {
+  const event = (portalData?.contestEvents || []).find((item) => item.title === contest.title);
+  const startsAt = Date.parse(event?.starts_at || contest.starts_at || contest.held_at || '');
+  if (!Number.isFinite(startsAt)) return { state: 'unknown', label: 'Start time unavailable' };
+  const endsAt = Date.parse(event?.ends_at || contest.ends_at || '') || startsAt + 90 * 60 * 1000;
+  const now = Date.now();
+  const remaining = now < startsAt ? startsAt - now : endsAt - now;
+  if (now >= endsAt) return { state: 'ended', label: 'Ended' };
+  return { state: now < startsAt ? 'upcoming' : 'live', label: `${now < startsAt ? 'Starts in' : 'Ends in'} ${formatCountdown(remaining)}` };
+}
+function formatCountdown(ms) {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  const days = Math.floor(seconds / 86400); const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60); const secs = seconds % 60;
+  if (days) return `${days}d ${hours}h ${minutes}m`;
+  if (hours) return `${hours}h ${minutes}m ${secs}s`;
+  return `${minutes}m ${secs}s`;
+}
+function updateContestCountdowns() {
+  document.querySelectorAll('[data-contest-clock]').forEach((node) => {
+    const index = Number(node.dataset.contestClock);
+    const contest = contestData()[index];
+    if (!contest) return;
+    const timing = contestTiming(contest);
+    node.textContent = timing.label;
+    node.dataset.state = timing.state;
+    const card = node.closest('.contest-card');
+    const state = card?.querySelector(`[data-contest-state="${index}"]`);
+    if (state) state.textContent = timing.state === 'live' ? 'Live' : timing.state === 'upcoming' ? 'Upcoming' : timing.state === 'ended' ? 'Completed' : 'Time unavailable';
+    const result = card?.querySelector(`[data-contest-result="${index}"]`);
+    if (result && (contest.solved === undefined || contest.solved === null)) {
+      result.innerHTML = timing.state === 'live'
+        ? '<strong>In progress</strong><span>Result available when it ends</span>'
+        : timing.state === 'ended'
+          ? '<strong>Result pending</strong><span>Refresh to check LeetCode</span>'
+          : '<strong>—</strong><span>Not started</span>';
+    }
+  });
+}
 
 function renderHeader(title, sub, action = '') {
   return `<div class="page-heading"><div><div class="eyebrow">TDA Code Streak</div><h1>${title}</h1><p>${sub}</p></div>${action ? `<div class="heading-actions">${action}</div>` : ''}</div>`;
 }
-function statCard(label, value, foot, icon) { return `<article class="stat-card"><div class="stat-top"><span>${label}</span><span class="stat-icon">${icon}</span></div><div class="stat-value">${value}</div><div class="stat-foot">${foot}</div></article>`; }
+function statCard(label, value, foot) { return `<article class="stat-card"><div class="stat-top"><span>${label}</span></div><div class="stat-value tabular-nums">${value}</div><div class="stat-foot">${foot}</div></article>`; }
 function weekDots() {
   const today = istDate();
   const mondayOffset = (new Date(`${today}T12:00:00+05:30`).getUTCDay() + 6) % 7;
@@ -236,23 +292,23 @@ function miniLeaderboard() {
 function renderDashboard() {
   const m = memberData(); const q = todayQuestion(); const contestNext = contestData().find((c) => c.status === 'upcoming');
   const solvedCount = questionsData().filter((x) => x.solved).length;
-  const dailyMarkup = q ? `<article class="daily-card"><div class="daily-top"><span class="eyebrow">Today’s challenge · ${niceDate(istDate())}</span><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span></div><h2>${escapeHtml(q.title)}</h2><p>${escapeHtml(q.note || 'Solve today’s scheduled LeetCode problem and keep building your streak.')}</p><div class="daily-meta"><span>✧ ${q.points ?? PTS[q.difficulty] ?? 0} points</span><span>◷ Daily question</span><span>◎ Verified from LeetCode</span></div><div class="daily-actions"><a class="btn" href="https://leetcode.com/problems/${encodeURIComponent(q.slug)}/" target="_blank" rel="noopener">Solve on LeetCode ↗</a><button class="btn secondary" data-action="refresh-status">Check verification</button>${solutionActionMarkup(q)}</div><div class="progress-strip"><div><strong id="today-status">${q.solved ? 'Verified solve recorded' : 'Waiting for your accepted submission'}</strong><div class="progress-track"><span style="width:${q.solved ? 100 : 14}%"></span></div></div><span>${q.solved ? 'Complete ✓' : 'Auto-checks every 5 min · check now anytime'}</span></div></article>` : `<article class="panel"><div class="eyebrow">Today’s challenge</div><h2>No question scheduled yet</h2><p class="muted">The TDA admin will add today’s LeetCode question. Once it’s scheduled, it will appear here.</p></article>`;
-  return `${renderHeader(`Hey, ${escapeHtml((m.name || 'Member').split(' ')[0])} 👋`, 'Your next small win is waiting.')}
+  const dailyMarkup = q ? `<article class="daily-card"><div class="daily-top"><span class="eyebrow">Today · ${niceDate(istDate())}</span><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span></div><h2>${escapeHtml(q.title)}</h2><p>${escapeHtml(q.note || 'Complete the assigned LeetCode problem. Accepted submissions are matched to this date.')}</p><div class="daily-meta"><span>${q.points ?? PTS[q.difficulty] ?? 0} points</span><span>Daily question</span><span>Accepted submission check</span></div><div class="daily-actions"><a class="btn" href="https://leetcode.com/problems/${encodeURIComponent(q.slug)}/" target="_blank" rel="noopener">Open LeetCode problem</a><button class="btn secondary" data-action="refresh-status">Check completion</button>${solutionActionMarkup(q)}</div><div class="progress-strip"><div><strong id="today-status">${q.solved ? 'Accepted solve recorded' : 'Waiting for an accepted submission'}</strong><div class="progress-track"><span style="width:${q.solved ? 100 : 14}%"></span></div></div><span>${q.solved ? 'Complete' : 'Auto-check every 5 min · check now'}</span></div></article>` : `<article class="panel"><div class="eyebrow">Today’s question</div><h2>No question scheduled</h2><p class="muted">The TDA admin has not added today’s LeetCode problem yet.</p></article>`;
+  return `${renderHeader(`Hello, ${escapeHtml((m.name || 'Member').split(' ')[0])}`, 'Your scheduled challenge, verified activity, and current standings.')}
     <section class="grid stats-grid">${statCard('Current streak', `${m.streak ?? 0}<small> days</small>`, 'Keep the daily rhythm going', '✦')}${statCard('Questions solved', m.solved ?? solvedCount, 'Verified daily challenges', '▤')}${statCard('Your points', m.points ?? 0, 'Daily + contest points', '✧')}${statCard('Contest problems', m.contestSolved ?? 0, 'Across weekly contests', '♜')}</section>
     <section class="grid two-col"><div>
       ${dailyMarkup}
       <article class="panel"><div class="panel-head"><div><h2>This week</h2><small class="muted">Your verified activity · IST</small></div><button class="text-link" data-view-link="progress">View calendar →</button></div><div class="week-dots">${weekDots()}</div></article>
-    </div><div class="grid"><article class="panel streak-panel"><div class="panel-head"><div><div class="eyebrow">Your best habit</div><h2>Daily streak</h2></div><span class="streak-spark">✦</span></div><div class="streak-number">${m.streak ?? 0}<small> days</small></div><p class="muted">${(m.streak ?? 0) > 0 ? 'You’re showing up consistently. Keep it alive today.' : 'Solve today’s question to start your streak.'}</p><div class="week-dots">${weekDots()}</div><button class="btn secondary small" data-view-link="progress">See my progress</button></article>
-      <article class="panel"><div class="panel-head"><h2>Leaderboard</h2><button class="text-link" data-view-link="leaderboard">Full board →</button></div><div class="leader-list">${miniLeaderboard()}</div></article>
-      <article class="panel"><div class="panel-head"><h2>Next contest</h2><button class="text-link" data-view-link="contests">All contests →</button></div>${contestNext ? `<div class="mini-contest"><div class="contest-date">${niceDate(contestNext.day)} · ${escapeHtml(contestNext.time)}</div><h3>${escapeHtml(contestNext.title)}</h3><p>${escapeHtml(contestNext.type)} · Compete, then let LeetCode sync your result.</p></div>` : '<div class="empty-state">No upcoming contest is scheduled.</div>'}</article>
+    </div><div class="grid"><article class="panel streak-panel"><div class="panel-head"><div><div class="eyebrow">Daily activity</div><h2>Current streak</h2></div></div><div class="streak-number">${m.streak ?? 0}<small> days</small></div><p class="muted">${(m.streak ?? 0) > 0 ? 'Based on accepted submissions for scheduled questions.' : 'Complete a scheduled question to start your streak.'}</p><div class="week-dots">${weekDots()}</div><button class="btn secondary small" data-view-link="progress">View progress</button></article>
+      <article class="panel"><div class="panel-head"><h2>Leaderboard</h2><button class="text-link" data-view-link="leaderboard">Full leaderboard</button></div><div class="leader-list">${miniLeaderboard()}</div></article>
+      <article class="panel"><div class="panel-head"><h2>Next contest</h2><button class="text-link" data-view-link="contests">Weekly contests</button></div>${contestNext ? `<div class="mini-contest"><div class="contest-date">${niceDate(contestNext.day)} · ${escapeHtml(contestNext.time)}</div><h3>${escapeHtml(contestNext.title)}</h3><p>${escapeHtml(contestNext.type)} · Results sync from LeetCode.</p></div>` : '<div class="empty-state"><strong>No upcoming contest</strong>New contest details will appear here after scheduling.</div>'}</article>
     </div></section>`;
 }
 
 function renderQuestions() {
   const qs = questionsData().slice().sort((a,b) => b.day.localeCompare(a.day));
-  const rows = qs.filter((q) => questionFilter === 'all' || (questionFilter === 'solved' ? q.solved : !q.solved)).map((q) => `<article class="question-row"><div class="question-day">${niceDate(q.day, { weekday:'short', day:'numeric', month:'short' })}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span> · ${q.points ?? PTS[q.difficulty] ?? 0} points</p>${solutionActionMarkup(q)}</div><div class="question-status ${q.solved?'status-ok':'status-pending'}">${q.solved?'✓ Complete':'○ Not complete'}</div></article>`).join('');
-  return `${renderHeader('Daily questions', 'A steady mix of Easy, Medium, and Hard. Completions are matched against LeetCode.')}
-    <section class="panel"><div class="panel-head"><div><h2>Challenge history</h2><small class="muted">Showing scheduled days in India Standard Time</small></div><div class="tabs"><button class="tab ${questionFilter==='all'?'active':''}" data-question-filter="all">All</button><button class="tab ${questionFilter==='solved'?'active':''}" data-question-filter="solved">Verified</button><button class="tab ${questionFilter==='open'?'active':''}" data-question-filter="open">To do</button></div></div><div class="question-list">${rows || '<div class="empty-state"><strong>No questions in this view</strong>Questions will appear here when TDA schedules them.</div>'}</div></section>
+  const rows = qs.filter((q) => questionFilter === 'all' || (questionFilter === 'solved' ? q.solved : !q.solved)).map((q) => `<article class="question-row"><div class="question-day">${niceDate(q.day, { weekday:'short', day:'numeric', month:'short' })}</div><div><div class="question-title">${escapeHtml(q.title)}</div><p><span class="difficulty ${difficultyClass(q.difficulty)}">${escapeHtml(q.difficulty)}</span> · ${q.points ?? PTS[q.difficulty] ?? 0} points · <span class="mono question-slug">${escapeHtml(q.slug)}</span></p>${solutionActionMarkup(q)}</div><div class="question-status ${q.solved?'status-ok':'status-pending'}">${q.solved?'Complete':'Not complete'}</div></article>`).join('');
+  return `${renderHeader('Daily questions', 'Scheduled LeetCode problems with completion matched to accepted submissions.')}
+    <section class="panel"><div class="panel-head"><div><h2>Challenge history</h2><small class="muted">Dates and completion are matched in India Standard Time.</small></div><div class="tabs"><button class="tab ${questionFilter==='all'?'active':''}" data-question-filter="all">All</button><button class="tab ${questionFilter==='solved'?'active':''}" data-question-filter="solved">Complete</button><button class="tab ${questionFilter==='open'?'active':''}" data-question-filter="open">To do</button></div></div><div class="question-list">${rows || `<div class="empty-state"><strong>${qs.length ? 'No questions match this filter' : 'No questions scheduled yet'}</strong>${qs.length ? 'Choose another filter to view the scheduled questions.' : 'Questions will appear here after the TDA admin adds them.'}</div>`}</div></section>
     <div class="legend"><span><i></i> Complete on LeetCode</span><span>Updates on request or during scheduled sync</span></div>`;
 }
 
@@ -275,14 +331,15 @@ function renderLeaderboard() {
   const rows=boardData().slice().sort((a,b)=>leaderboardPoints(b)-leaderboardPoints(a)||b.streak-a.streak||a.name.localeCompare(b.name));
   const filtered=rows.filter((r)=>!$('leader-search')||r.name.toLowerCase().includes($('leader-search').value.toLowerCase()));
   return `${renderHeader('Leaderboard', 'Friendly competition, verified daily progress, and weekly contest points.')}
-    <section class="panel"><div class="panel-head"><div><h2>ManComm challenge</h2><small class="muted">Names and scores are visible to signed-in members.</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}${i===0?' ✦':''}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right">${r.streak}</td><td class="right">${r.solved}</td><td class="right">${leaderboardContestProblems(r)}</td><td class="right"><strong>${leaderboardPoints(r)}</strong></td></tr>`).join('')}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Total = daily + contest points · ranks update after verified syncs</span></div></section>`;
+    <section class="panel"><div class="panel-head"><div><h2>Leaderboard</h2><small class="muted">Selected-period daily points plus all-time contest points (15 per solve).</small></div><div class="tabs"><button class="tab ${boardPeriod==='week'?'active':''}" data-board-period="week">This week</button><button class="tab ${boardPeriod==='month'?'active':''}" data-board-period="month">December</button><button class="tab ${boardPeriod==='all'?'active':''}" data-board-period="all">All time</button></div></div><div class="panel-head"><input id="leader-search" class="search" type="search" placeholder="Search members" aria-label="Search members"><span class="muted small">${filtered.length} members</span></div><div class="table-wrap"><table class="data-table"><thead><tr><th>Rank</th><th>Member</th><th class="right">Streak</th><th class="right">Solved</th><th class="right">Contest problems</th><th class="right">Points</th></tr></thead><tbody>${filtered.map((r,i)=>`<tr><td>${i+1}</td><td>${escapeHtml(r.name)}${r.isMe?' <span class="muted">· You</span>':''}</td><td class="right tabular-nums">${r.streak}</td><td class="right tabular-nums">${r.solved}</td><td class="right tabular-nums">${leaderboardContestProblems(r)}</td><td class="right tabular-nums"><strong>${leaderboardPoints(r)}</strong></td></tr>`).join('')||'<tr><td colspan="6"><div class="empty-state compact-empty"><strong>No members found</strong>Try another name.</div></td></tr>'}</tbody></table></div><div class="legend"><span>Daily points: Easy 10 · Medium 20 · Hard 30</span><span>Contest points: 15 per problem solved</span><span>Contest solves are shown across all contests</span></div></section>`;
 }
 
 function renderContests() {
   const contests=contestData().slice().sort((a,b)=>a.day.localeCompare(b.day));
+  const nextContest=contests.find((contest)=>contest.status==='upcoming');
   return `${renderHeader('Weekly contests', 'Compete on LeetCode each week. Refresh to check your latest contest solves.')}
-    <section class="grid stats-grid">${statCard('Problems solved', memberData().contestSolved??0, 'Across tracked contests', '♜')}${statCard('Contest points', (memberData().contestSolved??0)*15, '15 points for each problem', '✧')}${statCard('Contests entered', contests.filter(c=>c.status==='completed').length, 'From your LeetCode history', '◷')}${statCard('Next up', contests.filter(c=>c.status==='upcoming').length?'Sunday':'—', 'Check LeetCode for the official start time', '↗')}</section>
-    <section class="panel"><div class="panel-head"><div><h2>Contest schedule and results</h2><small class="muted">Times shown in IST. Refresh to check your latest LeetCode results.</small></div><div class="heading-actions" style="flex-wrap:wrap"><button class="btn ghost small" data-action="refresh-contest-results">Refresh contests now</button><a class="btn ghost small" href="https://leetcode.com/contest/" target="_blank" rel="noopener">LeetCode contests ↗</a></div></div><div class="contest-list">${contests.map((c)=>{const link=contestLink(c.url);return `<article class="contest-card"><div class="contest-datebox"><strong>${c.day.slice(-2)}</strong><span>${new Intl.DateTimeFormat('en-IN',{month:'short',timeZone:IST}).format(new Date(`${c.day}T12:00:00+05:30`))}</span></div><div class="contest-detail"><h3>${escapeHtml(c.title)}</h3><p>${escapeHtml(c.type)} · ${escapeHtml(c.time)} · ${c.status==='upcoming'?'Upcoming':'Completed'}</p>${link?`<a class="text-link" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Open contest ↗</a>`:''}</div><div class="contest-result">${c.status==='completed'?`<strong>${c.solved} solved</strong><span>${c.rank?`Rank ${c.rank}`:'Result synced'}</span>`:'<strong>—</strong><span>Not started</span>'}</div></article>`;}).join('') || '<div class="empty-state"><strong>No contests listed</strong>Contest details will show here once scheduled.</div>'}</div></section>`;
+    <section class="grid stats-grid">${statCard('Problems solved', memberData().contestSolved??0, 'Across tracked contests')}${statCard('Contest points', (memberData().contestSolved??0)*15, '15 points per accepted problem')}${statCard('Contests with results', contests.filter(c=>c.status==='completed'&&c.solved!==undefined&&c.solved!==null).length, 'Results stored for your account')}${statCard('Next contest', nextContest?niceDate(nextContest.day,{weekday:'short',day:'numeric',month:'short'}):'—', nextContest?nextContest.time:'No upcoming contest')}</section>
+    <section class="panel"><div class="panel-head"><div><h2>Contest schedule and results</h2><small class="muted">Times shown in IST. Refresh to check your latest LeetCode results.</small></div><div class="heading-actions" style="flex-wrap:wrap"><button class="btn ghost small" data-action="refresh-contest-results">Refresh contests now</button><a class="btn ghost small" href="https://leetcode.com/contest/" target="_blank" rel="noopener">LeetCode contests</a></div></div><div class="contest-list">${contests.map((c,index)=>{const link=contestLink(c.url);const timing=contestTiming(c);const hasResult=c.solved!==undefined&&c.solved!==null;return `<article class="contest-card"><div class="contest-datebox"><strong>${c.day.slice(-2)}</strong><span>${new Intl.DateTimeFormat('en-IN',{month:'short',timeZone:IST}).format(new Date(`${c.day}T12:00:00+05:30`))}</span></div><div class="contest-detail"><h3>${escapeHtml(c.title)}</h3><p>${escapeHtml(c.type)} · ${escapeHtml(c.time)} · <span data-contest-state="${index}">${timing.state==='live'?'Live':timing.state==='upcoming'?'Upcoming':timing.state==='ended'?'Completed':'Time unavailable'}</span></p><span class="contest-countdown" data-contest-clock="${index}" data-state="${timing.state}" aria-live="off">${escapeHtml(timing.label)}</span>${link?`<a class="text-link" href="${escapeHtml(link)}" target="_blank" rel="noopener noreferrer">Open contest</a>`:''}</div><div class="contest-result" data-contest-result="${index}">${c.status==='completed'?`<strong>${hasResult?`${c.solved} solved`:'Result unavailable'}</strong><span>${c.rank?`Rank ${c.rank}`:hasResult?'Synced from LeetCode':'Refresh to check LeetCode'}</span>`:c.status==='live'?'<strong>In progress</strong><span>Result available after the contest</span>':'<strong>—</strong><span>Not started</span>'}</div></article>`;}).join('') || '<div class="empty-state"><strong>No contests scheduled</strong>The TDA admin can add a contest link from Admin tools.</div>'}</div></section>`;
 }
 
 function renderProfile() {
@@ -315,10 +372,11 @@ function renderAdminUsers() {
   if (memberData().role !== 'admin') return `${renderHeader('Manage users','You do not have admin access.')}<div class="empty-state"><strong>Restricted area</strong>Sign in with the TDA admin account to continue.</div>`;
   const people = portalData?.adminMembers || [];
   const members = people.filter(m => m.role !== 'admin');
+  const filteredMembers = members.filter(m => `${m.name} ${m.username || ''} ${m.id}`.toLocaleLowerCase().includes(manageUserSearch.trim().toLocaleLowerCase()));
   return `${renderHeader('Manage users','Create member accounts or remove a member account.')}
     <section class="grid two-col">
-      <article class="panel"><div class="panel-head"><h2>Member accounts</h2><span class="pill">${members.length} members</span></div><p class="muted">Upload a CSV with only name, learner ID email, and registration number in that order. The registration number is used only as a temporary password and isn’t saved in the member table. Members must replace it before viewing the portal.</p><input id="member-file" class="search" style="max-width:none;margin:8px 0 14px" type="file" accept=".csv,text/csv" aria-label="Choose sanitized member CSV"><button class="btn secondary small" data-action="provision-members">Create member accounts</button><p id="member-import-status" class="muted" role="status" aria-live="polite" style="margin:13px 0 0">Use a sanitized CSV only. Add LeetCode usernames later in member profiles. Never include phone numbers, unrelated IDs, or send initial passwords in group chat.</p></article>
-      <article class="panel"><div class="panel-head"><h2>Remove a member</h2><span class="pill">Admin only</span></div><p class="muted">Permanently deletes a member login, profile, verified solves, and contest results. Admin accounts cannot be removed here.</p><div class="question-list">${members.map(m=>`<div class="member-remove-row"><div><div class="question-title">${escapeHtml(m.name)}</div><p>${m.username?`@${escapeHtml(m.username)}`:'LeetCode not linked'} · account #${escapeHtml(m.id)}</p></div><button class="btn ghost small danger-action" data-action="delete-member" data-member-id="${escapeHtml(m.id)}" data-member-name="${escapeHtml(m.name)}">Delete</button></div>`).join('')||'<div class="empty-state">No member accounts found.</div>'}</div></article>
+      <article class="panel"><div class="panel-head"><div><h2>Member accounts</h2><small class="muted">${members.length} accounts · first sign-in uses the temporary registration number password</small></div></div><div class="field"><label for="member-file">Sanitized member CSV</label><input id="member-file" class="search file-input" type="file" accept=".csv,text/csv" aria-label="Choose sanitized member CSV"><small class="field-help">CSV columns: name, learner ID email, registration number. The registration number is not saved to the member table.</small></div><button class="btn secondary small" data-action="provision-members">Create member accounts</button><p id="member-import-status" class="form-status" role="status" aria-live="polite">Add LeetCode usernames later in member profiles. Do not include phone numbers or unrelated IDs.</p></article>
+      <article class="panel"><div class="panel-head"><div><h2>Manage member accounts</h2><small class="muted">Delete only when an account should be permanently removed.</small></div></div><div class="field"><label for="manage-user-search">Find a member</label><input id="manage-user-search" class="search" style="max-width:none" type="search" value="${escapeHtml(manageUserSearch)}" placeholder="Search name, username, or account ID"></div><div class="table-wrap"><table class="data-table user-table"><thead><tr><th>Member</th><th>LeetCode</th><th class="right">Account ID</th><th class="right">Action</th></tr></thead><tbody>${filteredMembers.map(m=>`<tr><td><strong>${escapeHtml(m.name)}</strong></td><td>${m.username?`<span class="mono">@${escapeHtml(m.username)}</span>`:'<span class="muted">Not linked</span>'}</td><td class="right tabular-nums">${escapeHtml(m.id)}</td><td class="right"><button class="btn ghost small danger-action" data-action="delete-member" data-member-id="${escapeHtml(m.id)}" data-member-name="${escapeHtml(m.name)}">Delete</button></td></tr>`).join('')||`<tr><td colspan="4"><div class="empty-state compact-empty"><strong>${members.length?'No members match this search':'No member accounts yet'}</strong>${members.length?'Try a different name, username, or ID.':'Create accounts from the CSV form.'}</div></td></tr>`}</tbody></table></div></article>
     </section>`;
 }
 
@@ -351,6 +409,7 @@ function bindViewActions() {
   document.querySelectorAll('[data-board-period]').forEach((b)=>b.onclick=()=>{boardPeriod=b.dataset.boardPeriod;showView('leaderboard');});
   document.querySelectorAll('[data-question-filter]').forEach((b)=>b.onclick=()=>{questionFilter=b.dataset.questionFilter;showView('questions');});
   const search=$('leader-search'); if(search) search.oninput=()=>{const value=search.value;showView('leaderboard');const next=$('leader-search');next.value=value;next.focus();next.setSelectionRange(value.length,value.length);};
+  const userSearch=$('manage-user-search'); if(userSearch) userSearch.oninput=()=>{manageUserSearch=userSearch.value;showView('admin-users');const next=$('manage-user-search');next.focus();next.setSelectionRange(manageUserSearch.length,manageUserSearch.length);};
   document.querySelectorAll('[data-action="refresh-status"]').forEach((b)=>b.onclick=async()=>{if(previewMode){showToast('Preview only: no LeetCode check was made.');return;}b.disabled=true;b.textContent='Checking…';try{const {data,error}=await db.functions.invoke('sync',{body:{}});if(error)throw error;if(data?.error)throw new Error(data.error);await loadLivePortal();showView(currentView);showToast(data?.cooldown?'Checked recently; showing latest verified progress.':`LeetCode checked: ${data?.ok ?? 0} account updated.`);}catch(e){showToast(e.message||'Could not check LeetCode right now.');}finally{b.disabled=false;b.textContent='Check verification';}});
   document.querySelectorAll('[data-action="refresh-contest-results"]').forEach((b)=>b.onclick=async()=>{if(previewMode){showToast('Preview only: no LeetCode check was made.');return;}b.disabled=true;b.textContent='Refreshing…';try{const {data,error}=await db.functions.invoke('sync',{body:{}});if(error)throw error;if(data?.error)throw new Error(data.error);await loadLivePortal();showView('contests');showToast(`Contest results refreshed from LeetCode (${data?.checked??0} account checked).`);}catch(e){showToast(e.message||'Could not refresh contest results.');}finally{b.disabled=false;b.textContent='Refresh contests now';}});
   document.querySelectorAll('[data-action="save-username"]').forEach((b)=>b.onclick=async()=>{

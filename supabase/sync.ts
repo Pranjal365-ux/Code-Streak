@@ -20,10 +20,15 @@ const USER_QUERY = `query($u:String!){matchedUser(username:$u){username}}`;
 Deno.serve(async (req) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS_HEADERS });
   if (req.method !== "POST") return new Response("method not allowed", { status: 405, headers: CORS_HEADERS });
+  const requestBody = await req.json().catch(() => ({}));
+  const isPublicUsernameLookup = requestBody?.action === "verify_username";
   const secret = Deno.env.get("CRON_SECRET");
   const cronRequest = Boolean(secret && req.headers.get("x-secret") === secret);
   let authUserId: string | null = null;
-  if (!cronRequest) {
+  // Checking whether a public LeetCode profile exists is read-only. Do not make
+  // that lookup depend on validating a Supabase JWT; saving the link is still
+  // protected by set_my_leetcode_username and the user's Supabase session.
+  if (!cronRequest && !isPublicUsernameLookup) {
     const token = req.headers.get("Authorization")?.replace(/^Bearer\s+/i, "");
     if (!token) return json({ error: "authentication_required" }, 401);
     const { data: authData, error: authError } = await db.auth.getUser(token);
@@ -38,7 +43,6 @@ Deno.serve(async (req) => {
     authUserId = authData.user.id;
   }
 
-  const requestBody = await req.json().catch(() => ({}));
   if (requestBody?.action === "resolve_contest") {
     if (!authUserId) return json({ error: "authentication_required" }, 401);
     const { data: caller, error: callerError } = await db.from("members")
@@ -72,7 +76,6 @@ Deno.serve(async (req) => {
     }
   }
   if (requestBody?.action === "verify_username") {
-    if (!authUserId) return json({ error: "authentication_required" }, 401);
     const username = String(requestBody.username || "").trim();
     if (!/^[A-Za-z0-9_-]{1,50}$/.test(username)) return json({ error: "invalid_leetcode_username" }, 400);
     try {
